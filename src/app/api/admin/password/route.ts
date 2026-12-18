@@ -24,9 +24,9 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (newPin.length < 4) {
+    if (newPin.length < 6) {
       return NextResponse.json(
-        { error: "Password / PIN baru minimal 4 karakter." },
+        { error: "Password Admin baru minimal 6 karakter." },
         { status: 400 }
       );
     }

@@ -1,5 +1,6 @@
+import { isAdminAuthenticated } from "./auth";
 import { computeStandings } from "./bridge";
-import { getPublicSupabase, toNullableNum, toNum } from "./db";
+import { getAdminSupabase, getPublicSupabase, toNullableNum, toNum } from "./db";
 import type {
   BoardDealRow,
   BoardResultRow,
@@ -51,7 +52,7 @@ export async function getEventDashboard(
     roundsRes,
     dealsRes,
     boardResultsRes,
-    logsRes,
+    adminAuthed,
   ] = await Promise.all([
     supabase.from("events").select("*"),
     supabase
@@ -77,12 +78,7 @@ export async function getEventDashboard(
       .order("day_no", { ascending: true })
       .order("board_no", { ascending: true })
       .order("mp_ns", { ascending: false }),
-    supabase
-      .from("import_logs")
-      .select("*")
-      .eq("event_id", eventId)
-      .order("created_at", { ascending: false })
-      .limit(25),
+    isAdminAuthenticated(),
   ]);
 
   if (eventsRes.error) throw new Error(eventsRes.error.message);
@@ -90,7 +86,25 @@ export async function getEventDashboard(
   if (roundsRes.error) throw new Error(roundsRes.error.message);
   if (dealsRes.error) throw new Error(dealsRes.error.message);
   if (boardResultsRes.error) throw new Error(boardResultsRes.error.message);
-  if (logsRes.error) throw new Error(logsRes.error.message);
+
+  // Only fetch admin audit import_logs when authenticated as admin
+  let logsData: Record<string, unknown>[] = [];
+  if (adminAuthed) {
+    try {
+      const adminSb = await getAdminSupabase();
+      const logsRes = await adminSb
+        .from("import_logs")
+        .select("*")
+        .eq("event_id", eventId)
+        .order("created_at", { ascending: false })
+        .limit(25);
+      if (!logsRes.error && logsRes.data) {
+        logsData = logsRes.data as Record<string, unknown>[];
+      }
+    } catch {
+      logsData = [];
+    }
+  }
 
   const allEvents = (eventsRes.data as Record<string, unknown>[])
     .map(mapEvent)
@@ -222,9 +236,7 @@ export async function getEventDashboard(
     };
   });
 
-  const importLogs: ImportLogRow[] = (
-    logsRes.data as Record<string, unknown>[]
-  ).map((r) => {
+  const importLogs: ImportLogRow[] = logsData.map((r) => {
     const rid = toNullableNum(r.round_id);
     return {
       id: toNum(r.id),

@@ -29,6 +29,12 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    if (file.size > 10 * 1024 * 1024) {
+      return NextResponse.json(
+        { error: "Ukuran file maksimal 10 MB." },
+        { status: 413 }
+      );
+    }
     if (rawEventId !== "putra" && rawEventId !== "putri") {
       return NextResponse.json(
         { error: "event_id tidak valid." },

@@ -3,18 +3,30 @@ import { cookies } from "next/headers";
 import { getAdminSupabase } from "./db";
 
 export const ADMIN_COOKIE_NAME = "pon_bridge_admin";
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 const PIN_SETTING_KEY = "admin_pin_hash";
 
 function getSecret(): string {
-  return (
-    process.env.SESSION_SECRET ||
-    "pon-bridge-scorer-fallback-secret-set-env-in-prod"
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  // Never fall back to a public literal string in source code.
+  // Derive deterministically from server-only credentials if SESSION_SECRET is unset.
+  const adminPw = process.env.SUPABASE_ADMIN_PASSWORD || "";
+  const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  if (adminPw && sbUrl) {
+    return crypto
+      .createHash("sha256")
+      .update(`pon-session-key::${sbUrl}::${adminPw}`)
+      .digest("hex");
+  }
+  throw new Error(
+    "SESSION_SECRET belum dikonfigurasi pada environment variables server."
   );
 }
 
-export function getAdminPin(): string {
-  return (process.env.ADMIN_PIN || "pon2k26").trim();
+function getEnvAdminPin(): string {
+  return (process.env.ADMIN_PIN || "").trim();
 }
 
 function signToken(payload: string): string {
@@ -41,11 +53,15 @@ export function verifyAdminSessionToken(token: string | undefined): boolean {
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
     return false;
   }
-  const expected = signToken(`${role}.${expStr}`);
-  const sigBuf = Buffer.from(sig, "utf8");
-  const expBuf = Buffer.from(expected, "utf8");
-  if (sigBuf.length !== expBuf.length) return false;
-  return crypto.timingSafeEqual(sigBuf, expBuf);
+  try {
+    const expected = signToken(`${role}.${expStr}`);
+    const sigBuf = Buffer.from(sig, "utf8");
+    const expBuf = Buffer.from(expected, "utf8");
+    if (sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
+  } catch {
+    return false;
+  }
 }
 
 export function hashAdminPin(pin: string): string {
@@ -64,36 +80,51 @@ function verifyHashedPin(inputPin: string, stored: string): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
-export function verifyEnvPin(inputPin: string): boolean {
-  const expected = getAdminPin();
+function verifyEnvPin(inputPin: string): boolean {
+  const expected = getEnvAdminPin();
+  if (!expected) return false;
   const a = Buffer.from(inputPin.trim(), "utf8");
   const b = Buffer.from(expected, "utf8");
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * Verify admin password against Supabase scrypt hash (app_settings).
+ * Fails CLOSED if Supabase is unreachable when credentials exist, and only falls back
+ * to ADMIN_PIN env var if no DB password hash has been stored yet.
+ */
 export async function verifyAdminPinAsync(inputPin: string): Promise<boolean> {
-  try {
+  const cleaned = inputPin.trim();
+  if (!cleaned) return false;
+
+  const hasSupabaseAdminCreds = Boolean(
+    process.env.SUPABASE_ADMIN_EMAIL && process.env.SUPABASE_ADMIN_PASSWORD
+  );
+
+  if (hasSupabaseAdminCreds) {
     const supabase = await getAdminSupabase();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("app_settings")
       .select("value")
       .eq("key", PIN_SETTING_KEY)
       .maybeSingle();
 
-    if (data?.value) {
-      return verifyHashedPin(inputPin, String(data.value));
+    if (error) {
+      throw new Error(`Gagal memverifikasi password di database: ${error.message}`);
     }
-  } catch (err) {
-    console.warn("Fallback to ADMIN_PIN env check:", err);
+    if (data?.value) {
+      return verifyHashedPin(cleaned, String(data.value));
+    }
   }
-  return verifyEnvPin(inputPin);
+
+  return verifyEnvPin(cleaned);
 }
 
 export async function updateAdminPin(newPin: string): Promise<void> {
   const trimmed = newPin.trim();
-  if (trimmed.length < 4) {
-    throw new Error("Password / PIN baru minimal 4 karakter.");
+  if (trimmed.length < 6) {
+    throw new Error("Password Admin baru minimal 6 karakter.");
   }
   const hashed = hashAdminPin(trimmed);
   const supabase = await getAdminSupabase();

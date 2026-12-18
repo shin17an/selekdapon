@@ -1951,8 +1951,8 @@ function AdminPasswordSection({
     e.preventDefault();
     setPwError("");
     setPwSuccess("");
-    if (newPin.trim().length < 4) {
-      setPwError("Password / PIN baru minimal 4 karakter.");
+    if (newPin.trim().length < 6) {
+      setPwError("Password Admin baru minimal 6 karakter.");
       return;
     }
     if (newPin !== confirmPin) {
@@ -2026,7 +2026,7 @@ function AdminPasswordSection({
             type="password"
             value={newPin}
             onChange={(e) => setNewPin(e.target.value)}
-            placeholder="Minimal 4 karakter"
+            placeholder="Minimal 6 karakter"
             required
             className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm outline-none focus:border-[#16447a] focus:ring-2 focus:ring-[#16447a]/15"
           />
