@@ -237,7 +237,7 @@ export default function BridgeTournamentApp({
                 },
                 {
                   id: "traveller",
-                  label: "Papan & Hand Diagram",
+                  label: "Papan & Hand Record",
                   icon: Layers,
                 },
                 { id: "crosstable", label: "Matriks Ronde", icon: Grid3X3 },
