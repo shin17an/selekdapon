@@ -24,6 +24,11 @@ export const metadata: Metadata = {
   title: "Seleksi Pra PON Jatim 2026 — GABSI Jawa Timur",
   description:
     "Portal hasil pertandingan Pasangan Putra & Pasangan Putri Seleksi Pra PON Jatim 2026 (Surabaya, 18-20 Desember 2026) — GABSI Jawa Timur.",
+  icons: {
+    icon: "/icon.png",
+    shortcut: "/icon.png",
+    apple: "/apple-icon.png",
+  },
 };
 
 export default function RootLayout({
