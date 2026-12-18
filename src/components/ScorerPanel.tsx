@@ -607,14 +607,14 @@ function ScoreImportSection({
       {/* Round Selector + Input Mode */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="grid gap-4 md:grid-cols-3">
-          <div>
+          <div className="min-w-0">
             <label className="block text-xs font-semibold text-slate-600 uppercase">
               Pilih Ronde ({event.name})
             </label>
             <select
               value={selectedRoundId}
               onChange={(e) => setSelectedRoundId(Number(e.target.value))}
-              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-emerald-600"
+              className="mt-1.5 w-full max-w-full truncate rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-emerald-600"
             >
               {rounds.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -790,7 +790,7 @@ function ScoreImportSection({
             {/* 3-Pillar Upload Cards */}
             <div className="grid gap-3 lg:grid-cols-3">
               {/* Pilar 1: Ranks */}
-              <div className="flex flex-col justify-between rounded-xl border-2 border-[#16447a]/25 bg-[#f4f8fd] p-4">
+              <div className="flex min-w-0 flex-col justify-between rounded-xl border-2 border-[#16447a]/25 bg-[#f4f8fd] p-4">
                 <div>
                   <span className="inline-block rounded bg-[#16447a] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
                     PILAR 1 • RANKS

@@ -193,8 +193,8 @@ export default function CcbaScorecardView({
   return (
     <div className="space-y-4">
       {/* Pair Quick-Picker Strip */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#c9d7e8] bg-white px-3.5 py-2.5 shadow-2xs">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="no-print flex flex-col gap-2.5 rounded-lg border border-[#c9d7e8] bg-white p-3 shadow-2xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <button
             onClick={onBackToRanking}
             className="mr-1 inline-flex items-center gap-1 rounded border border-[#c9d7e8] bg-[#edf3fa] px-2.5 py-1 text-xs font-bold text-[#16447a] hover:bg-[#dce8f7]"
@@ -221,26 +221,28 @@ export default function CcbaScorecardView({
             ))}
         </div>
 
-        <select
-          value={pair.pair_no}
-          onChange={(e) => onSelectPair(Number(e.target.value))}
-          className="rounded border border-[#c9d7e8] bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none focus:border-[#16447a]"
-        >
-          {standings.map((s) => (
-            <option key={s.pair.id} value={s.pair.pair_no}>
-              Rank #{s.rank} • Pair #{s.pair.pair_no} — {s.pair.player1} &amp;{" "}
-              {s.pair.player2} ({s.totalScore.toFixed(2)}%)
-            </option>
-          ))}
-        </select>
+        <div className="w-full min-w-0 lg:w-80 lg:shrink-0">
+          <select
+            value={pair.pair_no}
+            onChange={(e) => onSelectPair(Number(e.target.value))}
+            className="w-full max-w-full truncate rounded border border-[#c9d7e8] bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-[#16447a]"
+          >
+            {standings.map((s) => (
+              <option key={s.pair.id} value={s.pair.pair_no}>
+                #{s.rank} • Pair #{s.pair.pair_no} — {s.pair.player1} &amp;{" "}
+                {s.pair.player2} ({s.totalScore.toFixed(2)}%)
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Pair Header Banner */}
       <div className="overflow-hidden rounded-lg border border-[#c9d7e8] bg-white shadow-2xs">
-        <div className="bg-gradient-to-r from-[#16447a] to-[#1e5799] px-4 py-3.5 text-white">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-xs text-blue-200">
+        <div className="bg-gradient-to-r from-[#16447a] to-[#1e5799] px-3.5 py-3.5 text-white sm:px-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-blue-200 sm:text-xs">
                 <span className="rounded bg-white/15 px-2 py-0.5 font-mono font-bold text-white">
                   PAIR #{pair.pair_no}
                 </span>
@@ -249,28 +251,28 @@ export default function CcbaScorecardView({
                 <span>•</span>
                 <span>
                   Rank #{activeStanding.rank}
-                  {activeStanding.isTied ? "=" : ""} dari {standings.length}
+                  {activeStanding.isTied ? "=" : ""} / {standings.length}
                 </span>
               </div>
-              <h2 className="mt-1 text-lg font-extrabold tracking-tight">
+              <h2 className="mt-1 break-words text-base font-extrabold leading-snug tracking-tight sm:text-lg">
                 {pair.player1} &amp; {pair.player2}
               </h2>
             </div>
 
-            <div className="flex items-center gap-4 text-right font-mono">
-              <div>
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/15 pt-2.5 font-mono sm:justify-end sm:border-t-0 sm:pt-0">
+              <div className="text-left sm:text-right">
                 <div className="text-[10px] tracking-wider text-blue-200 uppercase">
                   Total MPs
                 </div>
-                <div className="text-lg font-bold tabular-nums">
+                <div className="text-base font-bold tabular-nums sm:text-lg">
                   {activeStanding.secondaryTotal} / {activeStanding.maxMp}
                 </div>
               </div>
-              <div className="rounded-lg bg-white px-3.5 py-1.5 text-[#102f54]">
+              <div className="rounded-lg bg-white px-3 py-1.5 text-right text-[#102f54] sm:px-3.5">
                 <div className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
                   % Score
                 </div>
-                <div className="text-xl font-extrabold tabular-nums">
+                <div className="text-lg font-extrabold tabular-nums sm:text-xl">
                   {activeStanding.totalScore.toFixed(2)}%
                 </div>
               </div>
@@ -279,8 +281,8 @@ export default function CcbaScorecardView({
         </div>
 
         {roundGroups.length > 0 && (
-          <div className="grid items-center gap-4 border-b border-slate-200 bg-[#f7fafd] px-4 py-3 lg:grid-cols-2">
-            <div className="flex flex-wrap gap-1.5">
+          <div className="grid items-center gap-3 border-b border-slate-200 bg-[#f7fafd] px-3.5 py-3 sm:px-4 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-wrap gap-1.5">
               {roundGroups.map((g) => {
                 const pct =
                   g.pctOverride !== null
@@ -308,12 +310,12 @@ export default function CcbaScorecardView({
               })}
             </div>
 
-            <div className="rounded border border-slate-200 bg-white px-3 py-1.5">
+            <div className="min-w-0 rounded border border-slate-200 bg-white px-3 py-1.5">
               <div className="flex items-center justify-between text-[10px] font-semibold text-slate-500">
                 <span>Tren % per Ronde (garis putus = 50%)</span>
                 <span className="font-mono">{roundGroups.length} ronde</span>
               </div>
-              <svg viewBox={`0 0 ${chartW} ${chartH}`} className="h-16 w-full">
+              <svg viewBox={`0 0 ${chartW} ${chartH}`} className="h-16 w-full max-w-full">
                 <line
                   x1="12"
                   y1={chartH / 2}

@@ -127,13 +127,13 @@ export default function BridgeTournamentApp({
   const leader = data.standings[0];
 
   return (
-    <div className="min-h-screen bg-[#eef2f7] pb-14">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#eef2f7] pb-14">
       {/* CCBA-Style Royal Blue Tournament Header */}
-      <header className="border-b-4 border-[#d4a017] bg-gradient-to-r from-[#0e2d52] via-[#16447a] to-[#1e5799] text-white shadow-md">
-        <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6">
-          <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-16 w-14 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-md ring-1 ring-white/40 sm:h-[72px] sm:w-[60px]">
+      <header className="w-full border-b-4 border-[#d4a017] bg-gradient-to-r from-[#0e2d52] via-[#16447a] to-[#1e5799] text-white shadow-md">
+        <div className="mx-auto max-w-7xl px-3 py-3.5 sm:px-6 sm:py-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-14 w-12 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 shadow-md ring-1 ring-white/40 sm:h-[72px] sm:w-[60px]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/logo-gabsi-jatim.png"
@@ -141,26 +141,26 @@ export default function BridgeTournamentApp({
                   className="h-full w-full object-contain"
                 />
               </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold tracking-wider text-blue-200 uppercase">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-bold tracking-wider text-blue-200 uppercase sm:text-[11px]">
                   <span>{data.event.organizer}</span>
-                  <span>•</span>
+                  <span className="hidden sm:inline">•</span>
                   <span className="text-amber-300">
                     Surabaya, 18-20 Desember 2026
                   </span>
                 </div>
-                <h1 className="mt-0.5 text-xl font-extrabold tracking-tight sm:text-2xl">
+                <h1 className="mt-0.5 text-lg font-extrabold tracking-tight sm:text-2xl">
                   {data.event.name}
                 </h1>
-                <p className="mt-0.5 text-xs text-blue-100/90">
+                <p className="mt-0.5 text-[11px] leading-snug text-blue-100/90 sm:text-xs">
                   {data.event.subtitle}
                 </p>
               </div>
             </div>
 
             {/* Category Switcher + Live Refresh */}
-            <div className="no-print flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg bg-black/25 p-1">
+            <div className="no-print flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="grid w-full grid-cols-2 gap-1 rounded-lg bg-black/25 p-1 sm:inline-flex sm:w-auto">
                 {(
                   [
                     {
@@ -180,17 +180,17 @@ export default function BridgeTournamentApp({
                     <button
                       key={ev.id}
                       onClick={() => handleSwitchEvent(ev.id)}
-                      className={`rounded-md px-3 py-1.5 text-left transition ${
+                      className={`min-w-0 rounded-md px-2.5 py-1.5 text-left transition sm:px-3 ${
                         selected
                           ? "bg-white text-[#0e2d52] shadow-xs"
                           : "text-blue-100 hover:bg-white/10"
                       }`}
                     >
-                      <div className="text-xs font-extrabold leading-tight">
+                      <div className="truncate text-xs font-extrabold leading-tight">
                         {ev.label}
                       </div>
                       <div
-                        className={`text-[10px] ${
+                        className={`truncate text-[10px] ${
                           selected ? "text-[#16447a]" : "text-blue-200/80"
                         }`}
                       >
@@ -201,55 +201,57 @@ export default function BridgeTournamentApp({
                 })}
               </div>
 
-              <button
-                onClick={() => setAutoRefresh((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition ${
-                  autoRefresh
-                    ? "bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-300/40"
-                    : "bg-white/10 text-blue-200/80"
-                }`}
-              >
-                <Radio
-                  className={`h-3.5 w-3.5 ${autoRefresh ? "animate-pulse text-emerald-300" : ""}`}
-                />
-                {autoRefresh ? "Live 15s" : "Live Off"}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setAutoRefresh((v) => !v)}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition sm:flex-none sm:py-2 ${
+                    autoRefresh
+                      ? "bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-300/40"
+                      : "bg-white/10 text-blue-200/80"
+                  }`}
+                >
+                  <Radio
+                    className={`h-3.5 w-3.5 ${autoRefresh ? "animate-pulse text-emerald-300" : ""}`}
+                  />
+                  {autoRefresh ? "Live 15s" : "Live Off"}
+                </button>
 
-              <button
-                onClick={() => fetchDashboard(eventId)}
-                disabled={refreshing}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
-                />
-                Sync
-              </button>
+                <button
+                  onClick={() => fetchDashboard(eventId)}
+                  disabled={refreshing}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-50 sm:flex-none sm:py-2"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+                  />
+                  Sync
+                </button>
+              </div>
             </div>
           </div>
 
           {/* Compact Tournament Telemetry Bar */}
-          <div className="mt-3.5 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-white/15 pt-2.5 text-[11px] text-blue-100">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/15 pt-2.5 text-[11px] text-blue-100">
             <span>
-              Ronde Selesai:{" "}
+              Ronde:{" "}
               <strong className="font-mono text-white">
                 {completedRoundsCount}/{data.rounds.length}
               </strong>
             </span>
             <span>
-              Hand Records:{" "}
+              Hand:{" "}
               <strong className="font-mono text-white">
                 {data.boardDeals.length} papan
               </strong>
             </span>
             <span>
-              Traveller Meja:{" "}
+              Traveller:{" "}
               <strong className="font-mono text-white">
-                {data.boardResults.length} hasil
+                {data.boardResults.length} meja
               </strong>
             </span>
             {leader && leader.roundsPlayed > 0 && (
-              <span className="truncate">
+              <span className="min-w-0 max-w-full break-words">
                 Pemimpin:{" "}
                 <strong className="text-amber-300">
                   #{leader.pair.pair_no} {leader.pair.player1} &amp;{" "}
@@ -262,7 +264,7 @@ export default function BridgeTournamentApp({
 
         {/* CCBA Horizontal Navigation Bar */}
         <div className="no-print border-t border-white/15 bg-[#0d2747]">
-          <nav className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 sm:px-6">
+          <nav className="no-scrollbar mx-auto flex max-w-7xl gap-0.5 overflow-x-auto px-2 sm:gap-1 sm:px-6">
             {(
               [
                 { id: "ranking", label: "Ranking / Peringkat", icon: Trophy },
@@ -307,7 +309,7 @@ export default function BridgeTournamentApp({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 pt-5 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl px-3 pt-4 sm:px-6 sm:pt-5">
         {activeTab === "ranking" && (
           <CcbaRankingView data={data} onSelectPair={handleSelectPair} />
         )}

@@ -77,7 +77,7 @@ export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="border-b border-[#b9cde4] bg-[#16447a] text-[11px] font-bold text-white uppercase">
-                <th className="sticky left-0 z-20 min-w-56 border-r border-[#2d62a3] bg-[#16447a] px-3 py-2.5 text-left">
+                <th className="sticky left-0 z-20 min-w-36 max-w-44 border-r border-[#2d62a3] bg-[#16447a] px-2.5 py-2.5 text-left sm:min-w-56 sm:max-w-none sm:px-3">
                   Rank • Pasangan
                 </th>
                 {visibleRounds.map((rd) => (

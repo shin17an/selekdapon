@@ -113,38 +113,38 @@ function SeatHandBlock({
   isDealer: boolean;
 }) {
   return (
-    <div className="rounded-lg border border-slate-200/90 bg-white px-3 py-2 shadow-2xs">
-      <div className="mb-1 flex items-center justify-between border-b border-slate-100 pb-1">
-        <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide text-[#16447a] uppercase">
+    <div className="min-w-0 rounded-lg border border-slate-200/90 bg-white px-2 py-1.5 shadow-2xs sm:px-3 sm:py-2">
+      <div className="mb-1 flex items-center justify-between gap-1 border-b border-slate-100 pb-1">
+        <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wide text-[#16447a] uppercase sm:text-[11px]">
           {seatLabel}
           {isDealer && (
-            <span className="rounded bg-amber-100 px-1 py-0 text-[9px] font-extrabold text-amber-800">
+            <span className="rounded bg-amber-100 px-1 py-0 text-[8px] font-extrabold text-amber-800 sm:text-[9px]">
               DLR
             </span>
           )}
         </span>
-        <span className="font-mono text-[10px] font-semibold text-slate-500">
-          {hcp} HCP
+        <span className="shrink-0 font-mono text-[9px] font-semibold text-slate-500 sm:text-[10px]">
+          {hcp}
         </span>
       </div>
-      <div className="space-y-0.5 font-mono text-[13px] leading-snug tracking-wide">
-        <div className="flex items-center gap-1.5">
-          <span className="w-3.5 text-center text-slate-900">♠</span>
-          <span className="font-semibold text-slate-900">{spades || "—"}</span>
+      <div className="space-y-0.5 font-mono text-[11px] leading-snug tracking-tight sm:text-[13px] sm:tracking-wide">
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <span className="w-3 shrink-0 text-center text-slate-900 sm:w-3.5">♠</span>
+          <span className="truncate font-semibold text-slate-900">{spades || "—"}</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-3.5 text-center text-red-600">♥</span>
-          <span className="font-semibold text-slate-900">{hearts || "—"}</span>
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <span className="w-3 shrink-0 text-center text-red-600 sm:w-3.5">♥</span>
+          <span className="truncate font-semibold text-slate-900">{hearts || "—"}</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-3.5 text-center text-red-600">♦</span>
-          <span className="font-semibold text-slate-900">
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <span className="w-3 shrink-0 text-center text-red-600 sm:w-3.5">♦</span>
+          <span className="truncate font-semibold text-slate-900">
             {diamonds || "—"}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-3.5 text-center text-slate-900">♣</span>
-          <span className="font-semibold text-slate-900">{clubs || "—"}</span>
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <span className="w-3 shrink-0 text-center text-slate-900 sm:w-3.5">♣</span>
+          <span className="truncate font-semibold text-slate-900">{clubs || "—"}</span>
         </div>
       </div>
     </div>
@@ -184,8 +184,8 @@ export function HandDiagramCard({ deal }: { deal: BoardDealRow }) {
       </div>
 
       {/* 4-Compass Hand Diagram */}
-      <div className="bg-[#f7fafd] p-3">
-        <div className="grid grid-cols-3 items-center gap-2">
+      <div className="bg-[#f7fafd] p-2 sm:p-3">
+        <div className="grid grid-cols-3 items-center gap-1.5 sm:gap-2">
           {/* Top Row: North */}
           <div />
           <SeatHandBlock
@@ -212,7 +212,7 @@ export function HandDiagramCard({ deal }: { deal: BoardDealRow }) {
 
           {/* Center Vulnerability Compass Table */}
           <div className="flex items-center justify-center">
-            <div className="relative flex h-24 w-24 flex-col items-center justify-center rounded-lg border-2 border-[#16447a]/30 bg-[#14532d] text-white shadow-inner">
+            <div className="relative flex h-20 w-20 flex-col items-center justify-center rounded-lg border-2 border-[#16447a]/30 bg-[#14532d] text-white shadow-inner sm:h-24 sm:w-24">
               {/* North bar */}
               <div
                 className={`absolute top-0 right-2 left-2 flex h-4 items-center justify-center rounded-b text-[9px] font-bold ${

@@ -239,7 +239,7 @@ export default function CcbaTravellerView({
 
           {/* Main Split View */}
           <div className="grid gap-4 lg:grid-cols-12">
-            <div className="lg:col-span-5">
+            <div className="min-w-0 lg:col-span-5">
               {deal ? (
                 <HandDiagramCard deal={deal} />
               ) : (
@@ -256,7 +256,7 @@ export default function CcbaTravellerView({
               )}
             </div>
 
-            <div className="space-y-4 lg:col-span-7">
+            <div className="min-w-0 space-y-4 lg:col-span-7">
               <div className="overflow-hidden rounded-lg border border-[#c9d7e8] bg-white shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#c9d7e8] bg-[#e9f1fb] px-4 py-2.5">
                   <div>

@@ -184,7 +184,7 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
               MP/Ronde) • Klik pasangan untuk membuka Personal Scorecard
             </p>
           </div>
-          <div className="no-print relative w-60">
+          <div className="no-print relative w-full sm:w-60">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -203,7 +203,7 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
                 <th className="w-14 px-2.5 py-2.5 text-center">Rank</th>
                 <th className="w-10 px-1.5 py-2.5 text-center">Δ</th>
                 <th className="w-12 px-2 py-2.5 text-center">Pair</th>
-                <th className="min-w-60 px-3 py-2.5">Players (Pasangan)</th>
+                <th className="min-w-44 px-3 py-2.5 sm:min-w-60">Players (Pasangan)</th>
                 <th className="w-12 px-2 py-2.5 text-center">Bds</th>
                 {visibleCompletedRounds.map((rd) => (
                   <th
