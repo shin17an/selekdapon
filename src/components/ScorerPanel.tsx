@@ -1,0 +1,1875 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Calculator,
+  CheckCircle2,
+  ClipboardPaste,
+  FileSpreadsheet,
+  FileUp,
+  KeyRound,
+  Lock,
+  LogOut,
+  Plus,
+  RotateCcw,
+  Save,
+  Settings,
+  Trash2,
+  Users,
+} from "lucide-react";
+import {
+  boardInfo,
+  calculateRawScore,
+  diffToImp,
+  wbfContinuousVp,
+  wbfDiscreteVp,
+} from "@/lib/bridge";
+import {
+  generateSampleUsebioXml,
+  parseJeffSmithContent,
+} from "@/lib/jeffsmith-parser";
+import type {
+  EventDashboardData,
+  JeffSmithParseResult,
+  PairRow,
+  RoundRow,
+  ScoringUnit,
+  SecondaryUnit,
+} from "@/lib/types";
+
+interface Props {
+  data: EventDashboardData;
+  isAdmin: boolean;
+  initialRoundId: number | null;
+  onAuthChange: (authed: boolean) => void;
+  onDataMutated: (toastMessage: string) => Promise<void>;
+}
+
+type AdminTab = "scores" | "pairs" | "settings" | "calculator";
+type ScoreInputMode = "file" | "paste" | "manual";
+
+interface EditableScoreRow {
+  pairNo: number;
+  player1: string;
+  player2: string;
+  score: string;
+  secondaryScore: string;
+  adjustment: string;
+  note: string;
+}
+
+export default function ScorerPanel({
+  data,
+  isAdmin,
+  initialRoundId,
+  onAuthChange,
+  onDataMutated,
+}: Props) {
+  const [pin, setPin] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+
+  const [tab, setTab] = useState<AdminTab>("scores");
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError("");
+    setAuthLoading(true);
+    try {
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setAuthError(json.error || "PIN tidak valid");
+      } else {
+        setPin("");
+        onAuthChange(true);
+      }
+    } catch {
+      setAuthError("Gagal menghubungi server.");
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/admin/auth", { method: "DELETE" });
+    onAuthChange(false);
+  };
+
+  if (!isAdmin) {
+    return (
+      <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
+          <Lock className="h-6 w-6" />
+        </div>
+        <h2 className="mt-4 text-center text-xl font-bold text-slate-900">
+          Login Panel Scorer / TD
+        </h2>
+        <p className="mt-1 text-center text-sm text-slate-500">
+          Masukkan PIN Scorer untuk mengimpor hasil dari Jeff Smith / Bridgemate,
+          mengedit daftar pasangan, dan mengatur jadwal.
+        </p>
+
+        <form onSubmit={handleLogin} className="mt-6 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              PIN Admin Scorer
+            </label>
+            <div className="relative mt-1.5">
+              <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="password"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                placeholder="Masukkan PIN..."
+                autoFocus
+                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-4 pl-10 font-mono text-sm tracking-widest text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              />
+            </div>
+          </div>
+
+          {authError && (
+            <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {authError}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={authLoading || !pin.trim()}
+            className="w-full rounded-xl bg-emerald-700 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
+          >
+            {authLoading ? "Memverifikasi..." : "Masuk Panel Scorer"}
+          </button>
+        </form>
+
+        <p className="mt-4 text-center text-xs text-slate-400">
+          Default PIN awal pada konfigurasi lokal: <code className="font-mono font-semibold text-slate-600">2026</code>{" "}
+          (dapat diubah di <code className="font-mono">ADMIN_PIN</code>).
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Admin sub-nav */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              {
+                id: "scores",
+                label: "Input & Import Jeff Smith",
+                icon: FileUp,
+              },
+              { id: "pairs", label: "Kelola Pasangan", icon: Users },
+              {
+                id: "settings",
+                label: "Pengaturan & Jadwal",
+                icon: Settings,
+              },
+              {
+                id: "calculator",
+                label: "Kalkulator Bridge WBF",
+                icon: Calculator,
+              },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  active
+                    ? "bg-emerald-800 text-white shadow-xs"
+                    : "bg-white text-slate-700 hover:bg-emerald-100/60"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          onClick={handleLogout}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          Keluar Admin
+        </button>
+      </div>
+
+      {tab === "scores" && (
+        <ScoreImportSection
+          data={data}
+          initialRoundId={initialRoundId}
+          onDataMutated={onDataMutated}
+        />
+      )}
+      {tab === "pairs" && (
+        <PairsManagementSection data={data} onDataMutated={onDataMutated} />
+      )}
+      {tab === "settings" && (
+        <EventSettingsSection data={data} onDataMutated={onDataMutated} />
+      )}
+      {tab === "calculator" && (
+        <BridgeCalculatorSection defaultBoards={data.event.boards_per_round} />
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 1. SCORE IMPORT (JEFF SMITH USEBIO XML / HTML / CSV / PASTE) & MANUAL INPUT
+ * ========================================================================== */
+function ScoreImportSection({
+  data,
+  initialRoundId,
+  onDataMutated,
+}: {
+  data: EventDashboardData;
+  initialRoundId: number | null;
+  onDataMutated: (msg: string) => Promise<void>;
+}) {
+  const { event, pairs, rounds, scores, importLogs } = data;
+
+  const defaultRoundId = useMemo(() => {
+    if (initialRoundId && rounds.some((r) => r.id === initialRoundId)) {
+      return initialRoundId;
+    }
+    const nextUnfinished = rounds.find((r) => r.status !== "completed");
+    return nextUnfinished?.id ?? rounds[0]?.id ?? 0;
+  }, [initialRoundId, rounds]);
+
+  const [selectedRoundId, setSelectedRoundId] = useState<number>(defaultRoundId);
+  const [mode, setMode] = useState<ScoreInputMode>("file");
+  const [roundStatus, setRoundStatus] = useState<"completed" | "in_progress">(
+    "completed"
+  );
+  const [syncNames, setSyncNames] = useState(false);
+
+  // Parsed import state
+  const [pasteText, setPasteText] = useState("");
+  const [uploadedFileName, setUploadedFileName] = useState("");
+  const [parseResult, setParseResult] = useState<JeffSmithParseResult | null>(
+    null
+  );
+  const [excelDayNo, setExcelDayNo] = useState(2);
+  const [excelRoundOffset, setExcelRoundOffset] = useState(
+    event.id === "putra" ? 7 : 6
+  );
+  const [excelUploading, setExcelUploading] = useState(false);
+
+  // Editable grid rows (used for both Manual AND Preview/Edit of imported data)
+  const [rows, setRows] = useState<EditableScoreRow[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  // Mini inline WBF IMP -> VP helper
+  const [miniImp, setMiniImp] = useState("10");
+
+  useEffect(() => {
+    if (!rounds.some((r) => r.id === selectedRoundId) && rounds[0]) {
+      setSelectedRoundId(rounds[0].id);
+    }
+  }, [rounds, selectedRoundId]);
+
+  useEffect(() => {
+    if (initialRoundId && rounds.some((r) => r.id === initialRoundId)) {
+      setSelectedRoundId(initialRoundId);
+    }
+  }, [initialRoundId, rounds]);
+
+  const currentRound = useMemo(
+    () => rounds.find((r) => r.id === selectedRoundId),
+    [rounds, selectedRoundId]
+  );
+
+  // Populate editable grid from existing DB scores for selectedRoundId
+  useEffect(() => {
+    const existingForRound = new Map<
+      number,
+      { score: number; sec: number | null; adj: number; note: string }
+    >();
+    const pairNoById = new Map<number, number>();
+    for (const p of pairs) pairNoById.set(p.id, p.pair_no);
+    for (const s of scores) {
+      if (s.round_id === selectedRoundId) {
+        const pNo = pairNoById.get(s.pair_id);
+        if (pNo !== undefined) {
+          existingForRound.set(pNo, {
+            score: s.score,
+            sec: s.secondary_score,
+            adj: s.adjustment,
+            note: s.note,
+          });
+        }
+      }
+    }
+
+    const built: EditableScoreRow[] = pairs
+      .filter((p) => p.is_active)
+      .sort((a, b) => a.pair_no - b.pair_no)
+      .map((p) => {
+        const ex = existingForRound.get(p.pair_no);
+        return {
+          pairNo: p.pair_no,
+          player1: p.player1,
+          player2: p.player2,
+          score: ex ? String(ex.score) : "",
+          secondaryScore:
+            ex && ex.sec !== null ? String(ex.sec) : "",
+          adjustment: ex && ex.adj !== 0 ? String(ex.adj) : "0",
+          note: ex?.note ?? "",
+        };
+      });
+    setRows(built);
+    setParseResult(null);
+    setUploadedFileName("");
+    setError("");
+  }, [selectedRoundId, pairs, scores]);
+
+  const applyParsedToGrid = (
+    parsed: JeffSmithParseResult,
+    sourceFilename: string
+  ) => {
+    setParseResult(parsed);
+    setUploadedFileName(sourceFilename);
+    setError("");
+
+    if (parsed.rows.length === 0) return;
+
+    const existingMap = new Map<number, PairRow>();
+    for (const p of pairs) existingMap.set(p.pair_no, p);
+
+    const byPairNo = new Map<number, EditableScoreRow>();
+    for (const r of rows) byPairNo.set(r.pairNo, { ...r });
+
+    for (const item of parsed.rows) {
+      if (item.pairNo === null || item.pairNo < 1) continue;
+      const existingPair = existingMap.get(item.pairNo);
+      const current = byPairNo.get(item.pairNo);
+      byPairNo.set(item.pairNo, {
+        pairNo: item.pairNo,
+        player1:
+          item.player1 || current?.player1 || existingPair?.player1 || `Pemain ${item.pairNo}A`,
+        player2:
+          item.player2 || current?.player2 || existingPair?.player2 || `Pemain ${item.pairNo}B`,
+        score: item.score !== null ? String(item.score) : current?.score ?? "",
+        secondaryScore:
+          item.secondaryScore !== null && item.secondaryScore !== undefined
+            ? String(item.secondaryScore)
+            : current?.secondaryScore ?? "",
+        adjustment: current?.adjustment ?? "0",
+        note: item.note || current?.note || "",
+      });
+    }
+
+    setRows(Array.from(byPairNo.values()).sort((a, b) => a.pairNo - b.pairNo));
+  };
+
+  const handleExcelDirectUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setExcelUploading(true);
+    setError("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("event_id", event.id);
+      fd.append("day_no", String(excelDayNo));
+      fd.append("round_offset", String(excelRoundOffset));
+      fd.append("round_id", String(selectedRoundId));
+
+      const res = await fetch("/api/import/excel", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Gagal mengimpor file Excel Jeff Smith.");
+      } else {
+        await onDataMutated(json.message || "Berhasil mengimpor Excel Jeff Smith!");
+      }
+    } catch {
+      setError("Gagal menghubungi server saat upload Excel.");
+    } finally {
+      setExcelUploading(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const ext = file.name.toLowerCase().split(".").pop() || "";
+    if (ext === "xlsx" || ext === "xls") {
+      await handleExcelDirectUpload(e);
+      return;
+    }
+    const text = await file.text();
+    const parsed = parseJeffSmithContent(text, file.name);
+    applyParsedToGrid(parsed, file.name);
+    e.target.value = "";
+  };
+
+  const handleParsePaste = () => {
+    if (!pasteText.trim()) return;
+    const parsed = parseJeffSmithContent(pasteText, "paste.tsv");
+    applyParsedToGrid(parsed, "copy-paste");
+  };
+
+  const handleLoadSampleXml = () => {
+    const sample = generateSampleUsebioXml(pairs.length || 10);
+    const parsed = parseJeffSmithContent(
+      sample,
+      `contoh-jeffsmith-${event.id}-${currentRound?.label ?? "RR1-1"}.xml`
+    );
+    applyParsedToGrid(
+      parsed,
+      `contoh-jeffsmith-${event.id}-${currentRound?.label ?? "RR1-1"}.xml`
+    );
+  };
+
+  const updateRowField = (
+    pairNo: number,
+    field: keyof EditableScoreRow,
+    value: string
+  ) => {
+    setRows((prev) =>
+      prev.map((r) => (r.pairNo === pairNo ? { ...r, [field]: value } : r))
+    );
+  };
+
+  const filledRows = useMemo(
+    () =>
+      rows.filter(
+        (r) => r.score.trim() !== "" && Number.isFinite(Number(r.score.replace(",", ".")))
+      ),
+    [rows]
+  );
+
+  const sumScore = useMemo(() => {
+    return filledRows.reduce(
+      (acc, r) =>
+        acc +
+        Number(r.score.replace(",", ".")) +
+        (Number(r.adjustment.replace(",", ".")) || 0),
+      0
+    );
+  }, [filledRows]);
+
+  const handleSaveScores = async () => {
+    if (!currentRound) return;
+    if (filledRows.length === 0) {
+      setError("Isi minimal satu skor pasangan sebelum menyimpan.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const entries = filledRows.map((r) => ({
+        pair_no: r.pairNo,
+        score: Number(r.score.replace(",", ".")),
+        secondary_score:
+          r.secondaryScore.trim() !== ""
+            ? Number(r.secondaryScore.replace(",", "."))
+            : null,
+        adjustment: Number(r.adjustment.replace(",", ".")) || 0,
+        note: r.note,
+        player1: r.player1,
+        player2: r.player2,
+      }));
+
+      const res = await fetch(`/api/rounds/${currentRound.id}/scores`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entries,
+          status: roundStatus,
+          source_format: parseResult ? parseResult.format : "manual",
+          filename: uploadedFileName,
+          sync_names: syncNames,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Gagal menyimpan skor.");
+      } else {
+        await onDataMutated(
+          `Berhasil menyimpan ${json.savedCount} skor untuk ronde ${currentRound.label}!`
+        );
+      }
+    } catch {
+      setError("Terjadi kesalahan jaringan saat menyimpan.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetRound = async () => {
+    if (!currentRound) return;
+    if (
+      !window.confirm(
+        `Hapus semua skor pada ronde ${currentRound.label} dan kembalikan status ke Terjadwal?`
+      )
+    ) {
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/rounds/${currentRound.id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        await onDataMutated(`Skor ronde ${currentRound.label} berhasil direset.`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const [miniVpWin, miniVpLose] = wbfContinuousVp(
+    Number(miniImp) || 0,
+    event.boards_per_round
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Round Selector + Input Mode */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="grid gap-4 md:grid-cols-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              Pilih Ronde ({event.name})
+            </label>
+            <select
+              value={selectedRoundId}
+              onChange={(e) => setSelectedRoundId(Number(e.target.value))}
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-emerald-600"
+            >
+              {rounds.map((r) => (
+                <option key={r.id} value={r.id}>
+                  #{r.round_no} {r.label} ({r.day_name} {r.start_time} • Papan{" "}
+                  {r.board_start}-{r.board_end}){" "}
+                  {r.status === "completed" ? "✓" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              Status Ronde Saat Simpan
+            </label>
+            <select
+              value={roundStatus}
+              onChange={(e) =>
+                setRoundStatus(e.target.value as "completed" | "in_progress")
+              }
+              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-600"
+            >
+              <option value="completed">Selesai (Final Ronde)</option>
+              <option value="in_progress">Berlangsung (Live Sementara)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              Metode Input dari Jeff Smith
+            </label>
+            <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+              {(
+                [
+                  { id: "file", label: "Upload File", icon: FileUp },
+                  { id: "paste", label: "Paste", icon: ClipboardPaste },
+                  { id: "manual", label: "Manual", icon: FileSpreadsheet },
+                ] as const
+              ).map((m) => {
+                const Icon = m.icon;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMode(m.id)}
+                    className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                      mode === m.id
+                        ? "bg-emerald-700 text-white shadow-xs"
+                        : "text-slate-600 hover:bg-white"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Mode 1: Upload File Jeff Smith */}
+        {mode === "file" && (
+          <div className="mt-4 space-y-3">
+            {/* Direct Excel Uploader (.xlsx / .xls) */}
+            <div className="rounded-xl border-2 border-[#16447a]/30 bg-[#edf4fc] p-4">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <h3 className="text-sm font-bold text-[#102f54]">
+                    Upload Langsung Excel Jeff Smith (`.xlsx` / `.xls`) — Travellers atau Ranks
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Unggah file <code className="font-mono">Travellers-*.xlsx</code> atau{" "}
+                    <code className="font-mono">RKPA/RKPI*.xlsx/.xls</code> dari PairsScorer 8.1.4.
+                    Otomatis memperbarui Ranking, Scorecard, dan Papan Traveller!
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                    <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                      Hari ke-:
+                      <input
+                        type="number"
+                        min={1}
+                        max={5}
+                        value={excelDayNo}
+                        onChange={(e) => setExcelDayNo(Number(e.target.value))}
+                        className="w-14 rounded border border-[#c9d7e8] bg-white px-2 py-0.5 font-mono"
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                      Offset Ronde Sebelumnya:
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={excelRoundOffset}
+                        onChange={(e) =>
+                          setExcelRoundOffset(Number(e.target.value))
+                        }
+                        className="w-16 rounded border border-[#c9d7e8] bg-white px-2 py-0.5 font-mono"
+                        title="Hari 1 = 0, Hari 2 Putra = 7 (karena Hari 1 selesai 7 ronde), Hari 2 Putri = 6"
+                      />
+                    </label>
+                  </div>
+                </div>
+                <label className="shrink-0 cursor-pointer rounded-xl bg-[#16447a] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#103560]">
+                  {excelUploading ? "Mengimpor Excel..." : "Upload .xlsx / .xls"}
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={handleExcelDirectUpload}
+                    disabled={excelUploading}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* USEBIO XML / HTML / CSV Uploader */}
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
+              <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800">
+                    Upload USEBIO XML / HTML / CSV (Preview Manual per Ronde)
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Mendukung <strong className="font-mono">.xml</strong>,{" "}
+                    <strong className="font-mono">.htm/.html</strong>, dan{" "}
+                    <strong className="font-mono">.csv/.txt</strong>.
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <label className="cursor-pointer rounded-xl border border-[#16447a] bg-white px-3.5 py-2 text-xs font-semibold text-[#16447a] transition hover:bg-[#edf4fc]">
+                    Pilih XML / HTML / CSV
+                    <input
+                      type="file"
+                      accept=".xml,.htm,.html,.csv,.tsv,.txt,.xlsx,.xls"
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleLoadSampleXml}
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                  >
+                    Contoh USEBIO XML
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mode 2: Paste from Jeff Smith / Excel */}
+        {mode === "paste" && (
+          <div className="mt-4 space-y-2.5">
+            <label className="block text-xs font-medium text-slate-600">
+              Copy tabel hasil langsung dari jendela Jeff Smith / Excel lalu
+              paste di sini (format bebas: No Pasangan, Nama, Skor, Sekunder —
+              pisahkan dengan Tab, Koma, atau Titik Koma):
+            </label>
+            <textarea
+              rows={5}
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder={`Contoh:\nPair\tPlayers\tVP\tIMP\n1\tBudi & Andi\t15.83\t15\n2\tCitra & Dewi\t4.17\t-15`}
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 p-3 font-mono text-xs text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleParsePaste}
+                className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                Baca &amp; Masukkan ke Tabel Preview
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Mode 3: Mini WBF helper bar when in manual mode */}
+        {mode === "manual" && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+            <span className="font-medium text-slate-700">
+              Bantu Konversi Cepat IMP → VP WBF 20–0 ({event.boards_per_round}{" "}
+              papan):
+            </span>
+            <div className="flex items-center gap-2">
+              <label className="text-slate-500">Selisih IMP:</label>
+              <input
+                type="number"
+                value={miniImp}
+                onChange={(e) => setMiniImp(e.target.value)}
+                className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-bold text-slate-900"
+              />
+              <span className="rounded-lg bg-emerald-100 px-2.5 py-1 font-mono font-bold text-emerald-900">
+                {miniVpWin.toFixed(2)} – {miniVpLose.toFixed(2)} VP
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Parse banner */}
+        {parseResult && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs">
+            <div className="flex items-center gap-2 text-emerald-900">
+              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+              <span>
+                Terbaca <strong>{parseResult.rows.length} baris</strong> dari{" "}
+                <code className="font-mono">{uploadedFileName}</code> (Format:{" "}
+                <strong>{parseResult.format}</strong>
+                {parseResult.detectedScoringMethod
+                  ? ` • ${parseResult.detectedScoringMethod}`
+                  : ""}
+                )
+              </span>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-emerald-900">
+              <input
+                type="checkbox"
+                checked={syncNames}
+                onChange={(e) => setSyncNames(e.target.checked)}
+                className="h-4 w-4 rounded accent-emerald-700"
+              />
+              Sinkronkan nama pemain dari file Jeff Smith
+            </label>
+          </div>
+        )}
+
+        {parseResult?.warnings && parseResult.warnings.length > 0 && (
+          <div className="mt-3 rounded-xl bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+            {parseResult.warnings.map((w, i) => (
+              <div key={i} className="flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                {w}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Editable Preview / Entry Table */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Tabel Skor Ronde {currentRound?.label} (Papan{" "}
+              {currentRound?.board_start}–{currentRound?.board_end})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Terisi: <strong>{filledRows.length}</strong> / {rows.length}{" "}
+              pasangan • Jumlah Skor:{" "}
+              <strong className="font-mono">{sumScore.toFixed(2)}</strong> •
+              Rata-rata:{" "}
+              <strong className="font-mono">
+                {filledRows.length > 0
+                  ? (sumScore / filledRows.length).toFixed(2)
+                  : "0.00"}
+              </strong>
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetRound}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset Ronde
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveScores}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? "Menyimpan..." : `Simpan Skor ${currentRound?.label}`}
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="border-b border-rose-100 bg-rose-50 px-5 py-2.5 text-xs font-medium text-rose-700">
+            {error}
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50/70 text-slate-500 uppercase">
+              <tr>
+                <th className="w-16 px-4 py-2.5 text-center">No</th>
+                <th className="px-4 py-2.5">Pasangan</th>
+                <th className="w-32 px-3 py-2.5 text-right">
+                  Skor ({event.scoring_unit})
+                </th>
+                <th className="w-32 px-3 py-2.5 text-right">
+                  {event.secondary_unit || "Sekunder"} (Ops)
+                </th>
+                <th className="w-24 px-3 py-2.5 text-right">Adj/Pen</th>
+                <th className="px-3 py-2.5">Catatan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((r, idx) => (
+                <tr key={r.pairNo} className="hover:bg-slate-50/80">
+                  <td className="px-4 py-2 text-center font-mono font-bold text-slate-700">
+                    #{r.pairNo}
+                  </td>
+                  <td className="px-4 py-2 font-medium text-slate-900">
+                    {r.player1} &amp; {r.player2}
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={r.score}
+                      onChange={(e) =>
+                        updateRowField(r.pairNo, "score", e.target.value)
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const next = document.getElementById(
+                            `score-input-${idx + 1}`
+                          );
+                          next?.focus();
+                        }
+                      }}
+                      id={`score-input-${idx}`}
+                      placeholder="0.00"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-right font-mono font-semibold text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={r.secondaryScore}
+                      onChange={(e) =>
+                        updateRowField(
+                          r.pairNo,
+                          "secondaryScore",
+                          e.target.value
+                        )
+                      }
+                      placeholder="—"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right font-mono text-slate-700 outline-none focus:border-emerald-600"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={r.adjustment}
+                      onChange={(e) =>
+                        updateRowField(r.pairNo, "adjustment", e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-right font-mono text-slate-600 outline-none focus:border-emerald-600"
+                    />
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="text"
+                      value={r.note}
+                      onChange={(e) =>
+                        updateRowField(r.pairNo, "note", e.target.value)
+                      }
+                      placeholder="BYE / Late / dll"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-700 outline-none focus:border-emerald-600"
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Recent Import Logs */}
+      {importLogs.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <h4 className="text-xs font-bold tracking-wider text-slate-500 uppercase">
+            Riwayat Input &amp; Import Terakhir
+          </h4>
+          <div className="mt-2.5 divide-y divide-slate-100 text-xs">
+            {importLogs.slice(0, 8).map((log) => (
+              <div
+                key={log.id}
+                className="flex flex-wrap items-center justify-between gap-2 py-2"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                    {log.round_label || "—"}
+                  </span>
+                  <span className="font-medium text-slate-800">
+                    {log.summary}
+                  </span>
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10px] text-emerald-800">
+                    {log.source_type}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {new Date(log.created_at).toLocaleString("id-ID")}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 2. PAIRS MANAGEMENT & BULK IMPORT
+ * ========================================================================== */
+function PairsManagementSection({
+  data,
+  onDataMutated,
+}: {
+  data: EventDashboardData;
+  onDataMutated: (msg: string) => Promise<void>;
+}) {
+  const { event, pairs } = data;
+  const [editing, setEditing] = useState<Record<number, PairRow>>({});
+  const [newPairNo, setNewPairNo] = useState(
+    String((pairs[pairs.length - 1]?.pair_no ?? 0) + 1)
+  );
+  const [newP1, setNewP1] = useState("");
+  const [newP2, setNewP2] = useState("");
+  const [newClub, setNewClub] = useState("");
+  const [bulkText, setBulkText] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const map: Record<number, PairRow> = {};
+    for (const p of pairs) map[p.id] = { ...p };
+    setEditing(map);
+    setNewPairNo(String((pairs[pairs.length - 1]?.pair_no ?? 0) + 1));
+  }, [pairs]);
+
+  const updateLocal = (
+    id: number,
+    field: keyof PairRow,
+    value: string | number | boolean
+  ) => {
+    setEditing((prev) => ({
+      ...prev,
+      [id]: { ...prev[id], [field]: value },
+    }));
+  };
+
+  const handleSavePair = async (id: number) => {
+    const p = editing[id];
+    if (!p) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/pairs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: p.id,
+          pair_no: Number(p.pair_no),
+          player1: p.player1,
+          player2: p.player2,
+          club: p.club,
+          carryover: Number(p.carryover) || 0,
+          penalty: Number(p.penalty) || 0,
+          notes: p.notes,
+        }),
+      });
+      if (res.ok) {
+        await onDataMutated(`Pasangan #${p.pair_no} diperbarui.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddPair = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newP1.trim() || !newP2.trim()) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/pairs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event_id: event.id,
+          pair: {
+            pair_no: Number(newPairNo),
+            player1: newP1,
+            player2: newP2,
+            club: newClub,
+          },
+        }),
+      });
+      if (res.ok) {
+        setNewP1("");
+        setNewP2("");
+        setNewClub("");
+        await onDataMutated(`Pasangan #${newPairNo} ditambahkan.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeletePair = async (p: PairRow) => {
+    if (
+      !window.confirm(
+        `Hapus Pasangan #${p.pair_no} (${p.player1} & ${p.player2}) beserta seluruh skornya?`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/pairs?id=${p.id}`, { method: "DELETE" });
+      if (res.ok) {
+        await onDataMutated(`Pasangan #${p.pair_no} dihapus.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkImport = async () => {
+    const lines = bulkText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    const parsedPairs = lines
+      .map((line, idx) => {
+        const delim = line.includes("\t")
+          ? "\t"
+          : line.includes(";")
+            ? ";"
+            : ",";
+        const cols = line.split(delim).map((c) => c.trim());
+        const maybeNo = parseInt(cols[0], 10);
+        if (Number.isFinite(maybeNo) && cols.length >= 3) {
+          return {
+            pair_no: maybeNo,
+            player1: cols[1],
+            player2: cols[2],
+            club: cols[3] || "",
+          };
+        }
+        return {
+          pair_no: idx + 1,
+          player1: cols[0] || `Pemain ${idx + 1}A`,
+          player2: cols[1] || `Pemain ${idx + 1}B`,
+          club: cols[2] || "",
+        };
+      })
+      .filter((p) => p.pair_no >= 1);
+
+    if (parsedPairs.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/pairs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event_id: event.id, pairs: parsedPairs }),
+      });
+      if (res.ok) {
+        setBulkText("");
+        await onDataMutated(
+          `${parsedPairs.length} pasangan berhasil diimpor / diperbarui.`
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Add single + Bulk import */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <form
+          onSubmit={handleAddPair}
+          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+        >
+          <h3 className="text-sm font-bold text-slate-900">
+            Tambah / Upsert Pasangan ({event.name})
+          </h3>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase">
+                No Pasangan
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={newPairNo}
+                onChange={(e) => setNewPairNo(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase">
+                Klub / Daerah
+              </label>
+              <input
+                type="text"
+                value={newClub}
+                onChange={(e) => setNewClub(e.target.value)}
+                placeholder="Contoh: Pengcab Bandung"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase">
+                Pemain 1
+              </label>
+              <input
+                type="text"
+                value={newP1}
+                onChange={(e) => setNewP1(e.target.value)}
+                placeholder="Nama Pemain 1"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase">
+                Pemain 2
+              </label>
+              <input
+                type="text"
+                value={newP2}
+                onChange={(e) => setNewP2(e.target.value)}
+                placeholder="Nama Pemain 2"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                required
+              />
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Simpan Pasangan
+          </button>
+        </form>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <h3 className="text-sm font-bold text-slate-900">
+            Import Massal Daftar Pasangan (Excel / CSV)
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Format per baris: <code className="font-mono">No, Pemain 1, Pemain 2, Klub</code>{" "}
+            (cocokkan nomor dengan Bridgemate / Jeff Smith).
+          </p>
+          <textarea
+            rows={4}
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            placeholder={`1, Budi Santoso, Andi Wijaya, Kota A\n2, Dedi Pratama, Eko Saputra, Kota B`}
+            className="mt-2.5 w-full rounded-xl border border-slate-300 bg-slate-50/50 p-3 font-mono text-xs outline-none focus:border-emerald-600 focus:bg-white"
+          />
+          <button
+            type="button"
+            onClick={handleBulkImport}
+            disabled={busy || !bulkText.trim()}
+            className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            <FileUp className="h-3.5 w-3.5" />
+            Import Daftar Pasangan
+          </button>
+        </div>
+      </div>
+
+      {/* Pairs Editable Table */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase">
+              <tr>
+                <th className="w-16 px-3 py-3 text-center">No</th>
+                <th className="px-3 py-3">Pemain 1</th>
+                <th className="px-3 py-3">Pemain 2</th>
+                <th className="px-3 py-3">Klub / Daerah</th>
+                <th className="w-24 px-2 py-3 text-right">Carryover</th>
+                <th className="w-24 px-2 py-3 text-right">Penalti</th>
+                <th className="w-28 px-3 py-3 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {pairs.map((orig) => {
+                const p = editing[orig.id] ?? orig;
+                return (
+                  <tr key={orig.id} className="hover:bg-slate-50/70">
+                    <td className="px-3 py-2 text-center font-mono font-bold text-slate-700">
+                      #{p.pair_no}
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <input
+                        type="text"
+                        value={p.player1}
+                        onChange={(e) =>
+                          updateLocal(orig.id, "player1", e.target.value)
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-slate-900 focus:border-emerald-600"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <input
+                        type="text"
+                        value={p.player2}
+                        onChange={(e) =>
+                          updateLocal(orig.id, "player2", e.target.value)
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-slate-900 focus:border-emerald-600"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <input
+                        type="text"
+                        value={p.club}
+                        onChange={(e) =>
+                          updateLocal(orig.id, "club", e.target.value)
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-slate-700 focus:border-emerald-600"
+                      />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={p.carryover}
+                        onChange={(e) =>
+                          updateLocal(
+                            orig.id,
+                            "carryover",
+                            Number(e.target.value)
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-right font-mono"
+                      />
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={p.penalty}
+                        onChange={(e) =>
+                          updateLocal(
+                            orig.id,
+                            "penalty",
+                            Number(e.target.value)
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-right font-mono"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleSavePair(orig.id)}
+                          disabled={busy}
+                          className="rounded-lg bg-emerald-700 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-800"
+                          title="Simpan"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePair(orig)}
+                          disabled={busy}
+                          className="rounded-lg border border-rose-200 bg-white px-2 py-1.5 text-rose-600 hover:bg-rose-50"
+                          title="Hapus"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 3. EVENT SETTINGS & SCHEDULE EDITOR
+ * ========================================================================== */
+function EventSettingsSection({
+  data,
+  onDataMutated,
+}: {
+  data: EventDashboardData;
+  onDataMutated: (msg: string) => Promise<void>;
+}) {
+  const { event, rounds } = data;
+  const [name, setName] = useState(event.name);
+  const [subtitle, setSubtitle] = useState(event.subtitle);
+  const [scoringUnit, setScoringUnit] = useState<ScoringUnit>(
+    event.scoring_unit
+  );
+  const [secondaryUnit, setSecondaryUnit] = useState<SecondaryUnit>(
+    event.secondary_unit
+  );
+  const [qualifyCount, setQualifyCount] = useState(event.qualify_count);
+  const [boardsPerRound, setBoardsPerRound] = useState(event.boards_per_round);
+  const [saving, setSaving] = useState(false);
+
+  const [roundEdits, setRoundEdits] = useState<Record<number, RoundRow>>({});
+
+  useEffect(() => {
+    setName(event.name);
+    setSubtitle(event.subtitle);
+    setScoringUnit(event.scoring_unit);
+    setSecondaryUnit(event.secondary_unit);
+    setQualifyCount(event.qualify_count);
+    setBoardsPerRound(event.boards_per_round);
+    const rm: Record<number, RoundRow> = {};
+    for (const r of rounds) rm[r.id] = { ...r };
+    setRoundEdits(rm);
+  }, [event, rounds]);
+
+  const handleSaveEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/events/${event.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          subtitle,
+          scoring_unit: scoringUnit,
+          secondary_unit: secondaryUnit,
+          qualify_count: Number(qualifyCount),
+          boards_per_round: Number(boardsPerRound),
+        }),
+      });
+      if (res.ok) {
+        await onDataMutated(`Pengaturan ${name} berhasil disimpan.`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveRoundRow = async (id: number) => {
+    const r = roundEdits[id];
+    if (!r) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/rounds/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          day_name: r.day_name,
+          start_time: r.start_time,
+          end_time: r.end_time,
+          board_start: Number(r.board_start),
+          board_end: Number(r.board_end),
+        }),
+      });
+      if (res.ok) {
+        await onDataMutated(`Jadwal ronde ${r.label} diperbarui.`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <form
+        onSubmit={handleSaveEvent}
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+      >
+        <h3 className="text-sm font-bold text-slate-900">
+          Pengaturan Sistem Skoring — {event.name}
+        </h3>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              Nama Kategori
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              Subjudul Event
+            </label>
+            <input
+              type="text"
+              value={subtitle}
+              onChange={(e) => setSubtitle(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              Satuan Skor Utama (dari Jeff Smith)
+            </label>
+            <select
+              value={scoringUnit}
+              onChange={(e) => setScoringUnit(e.target.value as ScoringUnit)}
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
+            >
+              <option value="VP">VP (Akumulasi Victory Points)</option>
+              <option value="IMP">IMP (Akumulasi IMP / Butler)</option>
+              <option value="Cross-IMP">Cross-IMP (Akumulasi Cross-IMP)</option>
+              <option value="MP%">MP% (Rata-rata Persentase Matchpoints)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase">
+              Skor Sekunder / Tie-Breaker
+            </label>
+            <select
+              value={secondaryUnit}
+              onChange={(e) =>
+                setSecondaryUnit(e.target.value as SecondaryUnit)
+              }
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+            >
+              <option value="IMP">IMP</option>
+              <option value="VP">VP</option>
+              <option value="MP">MP</option>
+              <option value="MP%">MP%</option>
+              <option value="">Tidak digunakan</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 uppercase">
+                Kuota Lolos
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={qualifyCount}
+                onChange={(e) => setQualifyCount(Number(e.target.value))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 uppercase">
+                Papan/Ronde
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={boardsPerRound}
+                onChange={(e) => setBoardsPerRound(Number(e.target.value))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+        >
+          <Save className="h-3.5 w-3.5" />
+          Simpan Pengaturan Event
+        </button>
+      </form>
+
+      {/* Schedule Editor */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Edit Rundown Jadwal &amp; Nomor Papan ({rounds.length} Ronde)
+          </h3>
+        </div>
+        <div className="max-h-96 overflow-y-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-slate-50 text-slate-500 uppercase">
+              <tr>
+                <th className="px-3 py-2">Ronde</th>
+                <th className="px-3 py-2">Hari</th>
+                <th className="px-3 py-2">Mulai</th>
+                <th className="px-3 py-2">Selesai</th>
+                <th className="px-3 py-2">Papan Awal</th>
+                <th className="px-3 py-2">Papan Akhir</th>
+                <th className="px-3 py-2 text-right">Simpan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rounds.map((orig) => {
+                const r = roundEdits[orig.id] ?? orig;
+                return (
+                  <tr key={orig.id}>
+                    <td className="px-3 py-1.5 font-mono font-bold text-slate-800">
+                      #{r.round_no} {r.label}
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <select
+                        value={r.day_name}
+                        onChange={(e) =>
+                          setRoundEdits((p) => ({
+                            ...p,
+                            [orig.id]: { ...r, day_name: e.target.value },
+                          }))
+                        }
+                        className="rounded-lg border border-slate-200 px-2 py-1"
+                      >
+                        <option value="Jumat">Jumat</option>
+                        <option value="Sabtu">Sabtu</option>
+                        <option value="Minggu">Minggu</option>
+                      </select>
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <input
+                        type="text"
+                        value={r.start_time}
+                        onChange={(e) =>
+                          setRoundEdits((p) => ({
+                            ...p,
+                            [orig.id]: { ...r, start_time: e.target.value },
+                          }))
+                        }
+                        className="w-20 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <input
+                        type="text"
+                        value={r.end_time}
+                        onChange={(e) =>
+                          setRoundEdits((p) => ({
+                            ...p,
+                            [orig.id]: { ...r, end_time: e.target.value },
+                          }))
+                        }
+                        className="w-20 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <input
+                        type="number"
+                        value={r.board_start}
+                        onChange={(e) =>
+                          setRoundEdits((p) => ({
+                            ...p,
+                            [orig.id]: {
+                              ...r,
+                              board_start: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="w-16 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <input
+                        type="number"
+                        value={r.board_end}
+                        onChange={(e) =>
+                          setRoundEdits((p) => ({
+                            ...p,
+                            [orig.id]: {
+                              ...r,
+                              board_end: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="w-16 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleSaveRoundRow(orig.id)}
+                        disabled={saving}
+                        className="rounded-lg bg-slate-800 px-2.5 py-1 text-white hover:bg-emerald-700"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 4. BUILT-IN WBF BRIDGE CALCULATOR (TD UTILITY)
+ * ========================================================================== */
+function BridgeCalculatorSection({ defaultBoards }: { defaultBoards: number }) {
+  const [level, setLevel] = useState(4);
+  const [strain, setStrain] = useState<"C" | "D" | "H" | "S" | "NT">("S");
+  const [doubled, setDoubled] = useState<0 | 1 | 2>(0);
+  const [vul, setVul] = useState(false);
+  const [tricks, setTricks] = useState(10);
+
+  const [rawDiff, setRawDiff] = useState(420);
+  const [impMargin, setImpMargin] = useState(12);
+  const [vpBoards, setVpBoards] = useState(defaultBoards);
+  const [boardNum, setBoardNum] = useState(1);
+
+  const rawResult = calculateRawScore({
+    level,
+    strain,
+    doubled,
+    vulnerable: vul,
+    tricksMade: tricks,
+  });
+  const impResult = diffToImp(rawDiff);
+  const [contA, contB] = wbfContinuousVp(impMargin, vpBoards);
+  const [discA, discB] = wbfDiscreteVp(impMargin, vpBoards);
+  const bInfo = boardInfo(boardNum);
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      {/* Contract Raw Score */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <h3 className="text-sm font-bold text-slate-900">
+          Kalkulator Raw Score Kontrak (WBF)
+        </h3>
+        <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+          <div>
+            <label className="font-semibold text-slate-500">Level</label>
+            <select
+              value={level}
+              onChange={(e) => setLevel(Number(e.target.value))}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 font-mono"
+            >
+              <option value={0}>Passed Out</option>
+              {[1, 2, 3, 4, 5, 6, 7].map((l) => (
+                <option key={l} value={l}>
+                  Level {l}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="font-semibold text-slate-500">Suit / NT</label>
+            <select
+              value={strain}
+              onChange={(e) =>
+                setStrain(e.target.value as "C" | "D" | "H" | "S" | "NT")
+              }
+              className="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 font-mono"
+            >
+              <option value="C">♣ Clubs</option>
+              <option value="D">♦ Diamonds</option>
+              <option value="H">♥ Hearts</option>
+              <option value="S">♠ Spades</option>
+              <option value="NT">NT No Trump</option>
+            </select>
+          </div>
+          <div>
+            <label className="font-semibold text-slate-500">Double</label>
+            <select
+              value={doubled}
+              onChange={(e) => setDoubled(Number(e.target.value) as 0 | 1 | 2)}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 font-mono"
+            >
+              <option value={0}>Undoubled</option>
+              <option value={1}>X (Doubled)</option>
+              <option value={2}>XX (Redoubled)</option>
+            </select>
+          </div>
+          <div>
+            <label className="font-semibold text-slate-500">Vulnerability</label>
+            <select
+              value={vul ? "vul" : "nv"}
+              onChange={(e) => setVul(e.target.value === "vul")}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2"
+            >
+              <option value="nv">Non-Vulnerable</option>
+              <option value="vul">Vulnerable</option>
+            </select>
+          </div>
+          <div>
+            <label className="font-semibold text-slate-500">
+              Total Trik (0–13)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={13}
+              value={tricks}
+              onChange={(e) => setTricks(Number(e.target.value))}
+              className="mt-1 w-full rounded-xl border border-slate-300 px-2.5 py-2 font-mono"
+            />
+          </div>
+          <div className="flex flex-col justify-end">
+            <div className="rounded-xl bg-emerald-50 px-3 py-2 text-right">
+              <div className="text-[10px] font-semibold text-emerald-700 uppercase">
+                Skor Declarer
+              </div>
+              <div className="font-mono text-lg font-bold text-emerald-950">
+                {rawResult > 0 ? `+${rawResult}` : rawResult}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* WBF IMP & VP Converter + Board Info */}
+      <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <h3 className="text-sm font-bold text-slate-900">
+          Konversi IMP, WBF 20–0 VP Scale &amp; Info Papan
+        </h3>
+
+        <div className="grid grid-cols-2 gap-3 text-xs">
+          <div>
+            <label className="font-semibold text-slate-500">
+              Selisih Raw Poin → IMP
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type="number"
+                step={10}
+                value={rawDiff}
+                onChange={(e) => setRawDiff(Number(e.target.value))}
+                className="w-full rounded-xl border border-slate-300 px-2.5 py-2 font-mono"
+              />
+              <span className="shrink-0 rounded-xl bg-slate-100 px-3 py-2 font-mono font-bold text-slate-900">
+                {impResult > 0 ? `+${impResult}` : impResult} IMP
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <label className="font-semibold text-slate-500">
+              Cek Papan (Dealer &amp; Vul)
+            </label>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                value={boardNum}
+                onChange={(e) => setBoardNum(Number(e.target.value))}
+                className="w-20 rounded-xl border border-slate-300 px-2.5 py-2 font-mono"
+              />
+              <span className="flex-1 rounded-xl bg-slate-100 px-3 py-2 font-mono text-xs font-bold text-slate-800">
+                Dlr: {bInfo.dealer} • Vul: {bInfo.vulnerability}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <div>
+              <label className="font-semibold text-emerald-900">
+                Selisih IMP:
+              </label>
+              <input
+                type="number"
+                value={impMargin}
+                onChange={(e) => setImpMargin(Number(e.target.value))}
+                className="ml-2 w-20 rounded-lg border border-emerald-300 bg-white px-2 py-1 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="font-semibold text-emerald-900">
+                Jumlah Papan:
+              </label>
+              <select
+                value={vpBoards}
+                onChange={(e) => setVpBoards(Number(e.target.value))}
+                className="ml-2 rounded-lg border border-emerald-300 bg-white px-2 py-1 font-mono font-bold"
+              >
+                {[6, 8, 10, 12, 14, 16, 20].map((b) => (
+                  <option key={b} value={b}>
+                    {b} papan
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-3 font-mono">
+            <span className="rounded-lg bg-white px-3 py-1.5 font-bold text-emerald-950 shadow-2xs">
+              Continuous VP: {contA.toFixed(2)} – {contB.toFixed(2)}
+            </span>
+            <span className="rounded-lg bg-white px-3 py-1.5 font-semibold text-slate-700 shadow-2xs">
+              Discrete VP: {discA} – {discB}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
