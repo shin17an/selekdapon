@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
-import { getSql, toNullableNum, toNum } from "@/lib/db";
+import { getAdminSupabase, toNullableNum, toNum } from "@/lib/db";
 
 interface ScoreEntryInput {
   pair_no: number;
@@ -44,23 +44,36 @@ export async function POST(
       );
     }
 
-    const sql = getSql();
-    const roundRows = (await sql`SELECT id, event_id, label FROM rounds WHERE id = ${id}`) as {
-      id: number;
-      event_id: string;
-      label: string;
-    }[];
-    if (roundRows.length === 0) {
-      return NextResponse.json({ error: "Ronde tidak ditemukan" }, { status: 404 });
+    const supabase = await getAdminSupabase();
+    const roundRes = await supabase
+      .from("rounds")
+      .select("id, event_id, label")
+      .eq("id", id)
+      .single();
+    if (roundRes.error || !roundRes.data) {
+      return NextResponse.json(
+        { error: "Ronde tidak ditemukan" },
+        { status: 404 }
+      );
     }
-    const round = roundRows[0];
+    const round = roundRes.data as { id: number; event_id: string; label: string };
 
-    // Load existing pairs for this event
-    const existingPairs = (await sql`
-      SELECT id, pair_no, player1, player2 FROM pairs WHERE event_id = ${round.event_id}
-    `) as { id: number; pair_no: number; player1: string; player2: string }[];
-    const pairMap = new Map<number, { id: number; player1: string; player2: string }>();
-    for (const p of existingPairs) {
+    const pairsRes = await supabase
+      .from("pairs")
+      .select("id, pair_no, player1, player2")
+      .eq("event_id", round.event_id);
+    if (pairsRes.error) throw new Error(pairsRes.error.message);
+
+    const pairMap = new Map<
+      number,
+      { id: number; player1: string; player2: string }
+    >();
+    for (const p of (pairsRes.data ?? []) as {
+      id: number;
+      pair_no: number;
+      player1: string;
+      player2: string;
+    }[]) {
       pairMap.set(toNum(p.pair_no), {
         id: toNum(p.id),
         player1: p.player1,
@@ -68,88 +81,102 @@ export async function POST(
       });
     }
 
-    let savedCount = 0;
+    const scoreRowsToUpsert: Record<string, unknown>[] = [];
+    const nowIso = new Date().toISOString();
+
     for (const entry of entries) {
       const pairNo = Math.floor(toNum(entry.pair_no, 0));
       if (pairNo < 1) continue;
-      if (entry.score === null || entry.score === undefined || !Number.isFinite(Number(entry.score))) {
+      if (
+        entry.score === null ||
+        entry.score === undefined ||
+        !Number.isFinite(Number(entry.score))
+      ) {
         continue;
       }
 
       let pairInfo = pairMap.get(pairNo);
-      // Auto-create pair if Jeff Smith file contains a new pair number
       if (!pairInfo) {
         const p1 = (entry.player1 || `Pemain ${pairNo}A`).trim();
         const p2 = (entry.player2 || `Pemain ${pairNo}B`).trim();
-        const inserted = (await sql`
-          INSERT INTO pairs (event_id, pair_no, player1, player2)
-          VALUES (${round.event_id}, ${pairNo}, ${p1}, ${p2})
-          ON CONFLICT (event_id, pair_no) DO UPDATE SET updated_at = now()
-          RETURNING id, player1, player2
-        `) as { id: number; player1: string; player2: string }[];
+        const ins = await supabase
+          .from("pairs")
+          .upsert(
+            {
+              event_id: round.event_id,
+              pair_no: pairNo,
+              player1: p1,
+              player2: p2,
+              updated_at: nowIso,
+            },
+            { onConflict: "event_id,pair_no" }
+          )
+          .select("id, player1, player2")
+          .single();
+        if (ins.error || !ins.data) throw new Error(ins.error?.message || "Gagal buat pasangan");
         pairInfo = {
-          id: toNum(inserted[0].id),
-          player1: inserted[0].player1,
-          player2: inserted[0].player2,
+          id: toNum(ins.data.id),
+          player1: String(ins.data.player1),
+          player2: String(ins.data.player2),
         };
         pairMap.set(pairNo, pairInfo);
       } else if (body.sync_names && entry.player1) {
         const p1 = entry.player1.trim();
         const p2 = (entry.player2 || pairInfo.player2).trim();
         if (p1) {
-          await sql`
-            UPDATE pairs
-            SET player1 = ${p1}, player2 = ${p2}, updated_at = now()
-            WHERE id = ${pairInfo.id}
-          `;
+          await supabase
+            .from("pairs")
+            .update({ player1: p1, player2: p2, updated_at: nowIso })
+            .eq("id", pairInfo.id);
         }
       }
 
-      const scoreVal = Number(entry.score);
-      const secVal = toNullableNum(entry.secondary_score);
-      const adjVal = toNum(entry.adjustment, 0);
-      const rankVal = toNullableNum(entry.rank_in_round);
-      const noteVal = (entry.note || "").trim();
+      scoreRowsToUpsert.push({
+        round_id: id,
+        pair_id: pairInfo.id,
+        score: Number(entry.score),
+        secondary_score: toNullableNum(entry.secondary_score),
+        adjustment: toNum(entry.adjustment, 0),
+        rank_in_round: toNullableNum(entry.rank_in_round),
+        note: (entry.note || "").trim(),
+        updated_at: nowIso,
+      });
+    }
 
-      await sql`
-        INSERT INTO round_scores (round_id, pair_id, score, secondary_score, adjustment, rank_in_round, note, updated_at)
-        VALUES (${id}, ${pairInfo.id}, ${scoreVal}, ${secVal}, ${adjVal}, ${rankVal}, ${noteVal}, now())
-        ON CONFLICT (round_id, pair_id)
-        DO UPDATE SET
-          score = EXCLUDED.score,
-          secondary_score = EXCLUDED.secondary_score,
-          adjustment = EXCLUDED.adjustment,
-          rank_in_round = EXCLUDED.rank_in_round,
-          note = EXCLUDED.note,
-          updated_at = now()
-      `;
-      savedCount++;
+    if (scoreRowsToUpsert.length > 0) {
+      const up = await supabase
+        .from("round_scores")
+        .upsert(scoreRowsToUpsert, { onConflict: "round_id,pair_id" });
+      if (up.error) throw new Error(up.error.message);
     }
 
     const nextStatus = body.status === "in_progress" ? "in_progress" : "completed";
     const sourceFmt = (body.source_format || "manual").slice(0, 40);
 
-    await sql`
-      UPDATE rounds
-      SET status = ${nextStatus}, source_format = ${sourceFmt}, imported_at = now()
-      WHERE id = ${id}
-    `;
+    await supabase
+      .from("rounds")
+      .update({
+        status: nextStatus,
+        source_format: sourceFmt,
+        imported_at: nowIso,
+      })
+      .eq("id", id);
 
-    await sql`
-      INSERT INTO import_logs (event_id, round_id, source_type, filename, rows_imported, summary)
-      VALUES (
-        ${round.event_id},
-        ${id},
-        ${sourceFmt},
-        ${(body.filename || "").slice(0, 180)},
-        ${savedCount},
-        ${`Simpan ${savedCount} skor pasangan untuk ronde ${round.label}`}
-      )
-    `;
+    await supabase.from("import_logs").insert({
+      event_id: round.event_id,
+      round_id: id,
+      source_type: sourceFmt,
+      filename: (body.filename || "").slice(0, 180),
+      rows_imported: scoreRowsToUpsert.length,
+      summary: `Simpan ${scoreRowsToUpsert.length} skor pasangan untuk ronde ${round.label}`,
+    });
 
-    await sql`UPDATE events SET updated_at = now() WHERE id = ${round.event_id}`;
+    await supabase
+      .from("events")
+      .update({ updated_at: nowIso })
+      .eq("id", round.event_id);
 
-    return NextResponse.json({ ok: true, savedCount });
+    return NextResponse.json({ ok: true, savedCount: scoreRowsToUpsert.length });
   } catch (err) {
     console.error("POST /api/rounds/[roundId]/scores error:", err);
     return NextResponse.json(

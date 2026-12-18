@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
-import { getSql, toNum } from "@/lib/db";
+import { getAdminSupabase, toNum } from "@/lib/db";
 
 const VALID_STATUS = new Set(["scheduled", "in_progress", "completed"]);
 
@@ -30,22 +30,24 @@ export async function PATCH(
     };
 
     if (body.status && !VALID_STATUS.has(body.status)) {
-      return NextResponse.json({ error: "Status ronde tidak valid" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Status ronde tidak valid" },
+        { status: 400 }
+      );
     }
 
-    const sql = getSql();
-    await sql`
-      UPDATE rounds
-      SET
-        day_name = COALESCE(${body.day_name ?? null}, day_name),
-        start_time = COALESCE(${body.start_time ?? null}, start_time),
-        end_time = COALESCE(${body.end_time ?? null}, end_time),
-        board_start = COALESCE(${body.board_start ?? null}, board_start),
-        board_end = COALESCE(${body.board_end ?? null}, board_end),
-        status = COALESCE(${body.status ?? null}, status),
-        notes = COALESCE(${body.notes ?? null}, notes)
-      WHERE id = ${id}
-    `;
+    const patch: Record<string, unknown> = {};
+    if (body.day_name !== undefined) patch.day_name = body.day_name;
+    if (body.start_time !== undefined) patch.start_time = body.start_time;
+    if (body.end_time !== undefined) patch.end_time = body.end_time;
+    if (body.board_start !== undefined) patch.board_start = body.board_start;
+    if (body.board_end !== undefined) patch.board_end = body.board_end;
+    if (body.status !== undefined) patch.status = body.status;
+    if (body.notes !== undefined) patch.notes = body.notes;
+
+    const supabase = await getAdminSupabase();
+    const { error } = await supabase.from("rounds").update(patch).eq("id", id);
+    if (error) throw new Error(error.message);
 
     return NextResponse.json({ ok: true });
   } catch (err) {
@@ -72,13 +74,18 @@ export async function DELETE(
       return NextResponse.json({ error: "roundId tidak valid" }, { status: 400 });
     }
 
-    const sql = getSql();
-    await sql`DELETE FROM round_scores WHERE round_id = ${id}`;
-    await sql`
-      UPDATE rounds
-      SET status = 'scheduled', source_format = NULL, imported_at = NULL
-      WHERE id = ${id}
-    `;
+    const supabase = await getAdminSupabase();
+    const delScores = await supabase
+      .from("round_scores")
+      .delete()
+      .eq("round_id", id);
+    if (delScores.error) throw new Error(delScores.error.message);
+
+    const updRound = await supabase
+      .from("rounds")
+      .update({ status: "scheduled", source_format: null, imported_at: null })
+      .eq("id", id);
+    if (updRound.error) throw new Error(updRound.error.message);
 
     return NextResponse.json({ ok: true });
   } catch (err) {

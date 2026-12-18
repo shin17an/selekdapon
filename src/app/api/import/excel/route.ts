@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
-import { getSql, toNum } from "@/lib/db";
+import { getAdminSupabase, toNum } from "@/lib/db";
 import {
   detectJeffSmithExcelKind,
   parseJeffSmithRanksBuffer,
@@ -45,86 +45,111 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const sql = getSql();
-    const evRows = (await sql`
-      SELECT boards_per_round, neuberg_top, max_mp_per_round FROM events WHERE id = ${eventId}
-    `) as Record<string, unknown>[];
-    const boardsPerRound = toNum(evRows[0]?.boards_per_round, 6);
-    const neubergTop = toNum(evRows[0]?.neuberg_top, 10);
+    const supabase = await getAdminSupabase();
+    const nowIso = new Date().toISOString();
+
+    const [evRes, pairsRes, roundsRes] = await Promise.all([
+      supabase
+        .from("events")
+        .select("boards_per_round, neuberg_top, max_mp_per_round")
+        .eq("id", eventId)
+        .single(),
+      supabase.from("pairs").select("id, pair_no").eq("event_id", eventId),
+      supabase
+        .from("rounds")
+        .select("id, round_no, label")
+        .eq("event_id", eventId)
+        .order("round_no", { ascending: true }),
+    ]);
+
+    if (evRes.error) throw new Error(evRes.error.message);
+    if (pairsRes.error) throw new Error(pairsRes.error.message);
+    if (roundsRes.error) throw new Error(roundsRes.error.message);
+
+    const boardsPerRound = toNum(evRes.data?.boards_per_round, 6);
+    const neubergTop = toNum(evRes.data?.neuberg_top, 10);
     const maxMpPerRound = toNum(
-      evRows[0]?.max_mp_per_round,
+      evRes.data?.max_mp_per_round,
       boardsPerRound * neubergTop
     );
 
-    const dbPairs = (await sql`
-      SELECT id, pair_no FROM pairs WHERE event_id = ${eventId}
-    `) as Record<string, unknown>[];
     const pairIdByNo = new Map<number, number>(
-      dbPairs.map((p) => [toNum(p.pair_no), toNum(p.id)])
-    );
-
-    const dbRounds = (await sql`
-      SELECT id, round_no, label FROM rounds WHERE event_id = ${eventId} ORDER BY round_no ASC
-    `) as Record<string, unknown>[];
-    const roundByNo = new Map<number, { id: number; label: string }>(
-      dbRounds.map((r) => [
-        toNum(r.round_no),
-        { id: toNum(r.id), label: String(r.label) },
+      (pairsRes.data ?? []).map((p: { id: number; pair_no: number }) => [
+        toNum(p.pair_no),
+        toNum(p.id),
       ])
+    );
+    const roundByNo = new Map<number, { id: number; label: string }>(
+      (roundsRes.data ?? []).map(
+        (r: { id: number; round_no: number; label: string }) => [
+          toNum(r.round_no),
+          { id: toNum(r.id), label: String(r.label) },
+        ]
+      )
     );
 
     if (kind === "ranks") {
       const parsed = parseJeffSmithRanksBuffer(arrayBuffer);
-      // Upsert pair names
-      for (const r of parsed.rows) {
-        const res = (await sql`
-          INSERT INTO pairs (event_id, pair_no, player1, player2, is_active)
-          VALUES (${eventId}, ${r.pairNo}, ${r.player1}, ${r.player2}, true)
-          ON CONFLICT (event_id, pair_no)
-          DO UPDATE SET
-            player1 = EXCLUDED.player1,
-            player2 = EXCLUDED.player2,
-            is_active = true,
-            updated_at = now()
-          RETURNING id
-        `) as Record<string, unknown>[];
-        pairIdByNo.set(r.pairNo, toNum(res[0].id));
-      }
-
-      // If targetRoundId specified, also write round_scores
-      if (targetRoundId > 0) {
-        for (const r of parsed.rows) {
-          const pairId = pairIdByNo.get(r.pairNo);
-          if (!pairId) continue;
-          await sql`
-            INSERT INTO round_scores (round_id, pair_id, score, secondary_score, adjustment, rank_in_round, note, updated_at)
-            VALUES (${targetRoundId}, ${pairId}, ${r.pctScore}, ${r.totalMp}, 0, ${r.rank}, '', now())
-            ON CONFLICT (round_id, pair_id)
-            DO UPDATE SET
-              score = EXCLUDED.score,
-              secondary_score = EXCLUDED.secondary_score,
-              rank_in_round = EXCLUDED.rank_in_round,
-              updated_at = now()
-          `;
-        }
-        await sql`
-          UPDATE rounds
-          SET status = 'completed', source_format = 'jeffsmith_excel_ranks', imported_at = now()
-          WHERE id = ${targetRoundId}
-        `;
-      }
-
-      await sql`
-        INSERT INTO import_logs (event_id, round_id, source_type, filename, rows_imported, summary)
-        VALUES (
-          ${eventId},
-          ${targetRoundId > 0 ? targetRoundId : null},
-          'jeffsmith_excel_ranks',
-          ${file.name.slice(0, 180)},
-          ${parsed.rows.length},
-          ${`Import Excel Ranks (${parsed.rows.length} pasangan)`}
+      const upPairs = await supabase
+        .from("pairs")
+        .upsert(
+          parsed.rows.map((r) => ({
+            event_id: eventId,
+            pair_no: r.pairNo,
+            player1: r.player1,
+            player2: r.player2,
+            is_active: true,
+            updated_at: nowIso,
+          })),
+          { onConflict: "event_id,pair_no" }
         )
-      `;
+        .select("id, pair_no");
+      if (upPairs.error) throw new Error(upPairs.error.message);
+      for (const p of (upPairs.data ?? []) as { id: number; pair_no: number }[]) {
+        pairIdByNo.set(toNum(p.pair_no), toNum(p.id));
+      }
+
+      if (targetRoundId > 0) {
+        const rsRows = parsed.rows
+          .map((r) => {
+            const pairId = pairIdByNo.get(r.pairNo);
+            if (!pairId) return null;
+            return {
+              round_id: targetRoundId,
+              pair_id: pairId,
+              score: r.pctScore,
+              secondary_score: r.totalMp,
+              adjustment: 0,
+              rank_in_round: r.rank,
+              note: "",
+              updated_at: nowIso,
+            };
+          })
+          .filter((row): row is NonNullable<typeof row> => row !== null);
+        if (rsRows.length > 0) {
+          const upRs = await supabase
+            .from("round_scores")
+            .upsert(rsRows, { onConflict: "round_id,pair_id" });
+          if (upRs.error) throw new Error(upRs.error.message);
+        }
+        await supabase
+          .from("rounds")
+          .update({
+            status: "completed",
+            source_format: "jeffsmith_excel_ranks",
+            imported_at: nowIso,
+          })
+          .eq("id", targetRoundId);
+      }
+
+      await supabase.from("import_logs").insert({
+        event_id: eventId,
+        round_id: targetRoundId > 0 ? targetRoundId : null,
+        source_type: "jeffsmith_excel_ranks",
+        filename: file.name.slice(0, 180),
+        rows_imported: parsed.rows.length,
+        summary: `Import Excel Ranks (${parsed.rows.length} pasangan)`,
+      });
 
       return NextResponse.json({
         ok: true,
@@ -138,6 +163,7 @@ export async function POST(request: NextRequest) {
     const parsed = parseJeffSmithTravellersBuffer(arrayBuffer, neubergTop);
     const affectedRounds = new Set<number>();
     const roundPairMp = new Map<string, number>();
+    const brRows: Record<string, unknown>[] = [];
 
     for (const t of parsed.rows) {
       const nsPairId = pairIdByNo.get(t.nsPairNo);
@@ -149,27 +175,23 @@ export async function POST(request: NextRequest) {
       const roundObj = roundByNo.get(overallRoundNo);
       if (roundObj) affectedRounds.add(overallRoundNo);
 
-      await sql`
-        INSERT INTO board_results (
-          event_id, round_id, day_no, board_no, ns_pair_id, ew_pair_id,
-          contract, declarer, lead_card, ns_score, mp_ns, mp_ew, pct_ns, pct_ew, neuberg_top
-        ) VALUES (
-          ${eventId}, ${roundObj ? roundObj.id : null}, ${dayNo}, ${t.boardNo}, ${nsPairId}, ${ewPairId},
-          ${t.contract}, ${t.declarer}, ${t.leadCard}, ${t.nsScore}, ${t.mpNs}, ${t.mpEw}, ${t.pctNs}, ${t.pctEw}, ${t.neubergTop}
-        )
-        ON CONFLICT (event_id, day_no, board_no, ns_pair_id, ew_pair_id)
-        DO UPDATE SET
-          round_id = EXCLUDED.round_id,
-          contract = EXCLUDED.contract,
-          declarer = EXCLUDED.declarer,
-          lead_card = EXCLUDED.lead_card,
-          ns_score = EXCLUDED.ns_score,
-          mp_ns = EXCLUDED.mp_ns,
-          mp_ew = EXCLUDED.mp_ew,
-          pct_ns = EXCLUDED.pct_ns,
-          pct_ew = EXCLUDED.pct_ew,
-          neuberg_top = EXCLUDED.neuberg_top
-      `;
+      brRows.push({
+        event_id: eventId,
+        round_id: roundObj ? roundObj.id : null,
+        day_no: dayNo,
+        board_no: t.boardNo,
+        ns_pair_id: nsPairId,
+        ew_pair_id: ewPairId,
+        contract: t.contract,
+        declarer: t.declarer,
+        lead_card: t.leadCard,
+        ns_score: t.nsScore,
+        mp_ns: t.mpNs,
+        mp_ew: t.mpEw,
+        pct_ns: t.pctNs,
+        pct_ew: t.pctEw,
+        neuberg_top: t.neubergTop,
+      });
 
       const kNs = `${overallRoundNo}:${t.nsPairNo}`;
       const kEw = `${overallRoundNo}:${t.ewPairNo}`;
@@ -177,7 +199,14 @@ export async function POST(request: NextRequest) {
       roundPairMp.set(kEw, (roundPairMp.get(kEw) ?? 0) + t.mpEw);
     }
 
-    // Recompute round_scores for all rounds present in this Travellers workbook
+    if (brRows.length > 0) {
+      const upBr = await supabase.from("board_results").upsert(brRows, {
+        onConflict: "event_id,day_no,board_no,ns_pair_id,ew_pair_id",
+      });
+      if (upBr.error) throw new Error(upBr.error.message);
+    }
+
+    const scoreRows: Record<string, unknown>[] = [];
     for (const rNo of affectedRounds) {
       const roundObj = roundByNo.get(rNo);
       if (!roundObj) continue;
@@ -202,38 +231,48 @@ export async function POST(request: NextRequest) {
       });
 
       for (const e of entries) {
-        await sql`
-          INSERT INTO round_scores (round_id, pair_id, score, secondary_score, adjustment, rank_in_round, note, updated_at)
-          VALUES (${roundObj.id}, ${e.pairId}, ${e.pct}, ${e.mp}, 0, ${rankMap.get(e.pairNo) ?? null}, '', now())
-          ON CONFLICT (round_id, pair_id)
-          DO UPDATE SET
-            score = EXCLUDED.score,
-            secondary_score = EXCLUDED.secondary_score,
-            rank_in_round = EXCLUDED.rank_in_round,
-            updated_at = now()
-        `;
+        scoreRows.push({
+          round_id: roundObj.id,
+          pair_id: e.pairId,
+          score: e.pct,
+          secondary_score: e.mp,
+          adjustment: 0,
+          rank_in_round: rankMap.get(e.pairNo) ?? null,
+          note: "",
+          updated_at: nowIso,
+        });
       }
 
-      await sql`
-        UPDATE rounds
-        SET status = 'completed', source_format = 'jeffsmith_excel_travellers', imported_at = now()
-        WHERE id = ${roundObj.id}
-      `;
+      await supabase
+        .from("rounds")
+        .update({
+          status: "completed",
+          source_format: "jeffsmith_excel_travellers",
+          imported_at: nowIso,
+        })
+        .eq("id", roundObj.id);
     }
 
-    await sql`
-      INSERT INTO import_logs (event_id, round_id, source_type, filename, rows_imported, summary)
-      VALUES (
-        ${eventId},
-        NULL,
-        'jeffsmith_excel_travellers',
-        ${file.name.slice(0, 180)},
-        ${parsed.rows.length},
-        ${`Import Travellers Hari ${dayNo}: ${parsed.boards.length} papan, ${parsed.rows.length} hasil meja (${affectedRounds.size} ronde)`}
-      )
-    `;
+    if (scoreRows.length > 0) {
+      const upRs = await supabase
+        .from("round_scores")
+        .upsert(scoreRows, { onConflict: "round_id,pair_id" });
+      if (upRs.error) throw new Error(upRs.error.message);
+    }
 
-    await sql`UPDATE events SET updated_at = now() WHERE id = ${eventId}`;
+    await supabase.from("import_logs").insert({
+      event_id: eventId,
+      round_id: null,
+      source_type: "jeffsmith_excel_travellers",
+      filename: file.name.slice(0, 180),
+      rows_imported: parsed.rows.length,
+      summary: `Import Travellers Hari ${dayNo}: ${parsed.boards.length} papan, ${parsed.rows.length} hasil meja (${affectedRounds.size} ronde)`,
+    });
+
+    await supabase
+      .from("events")
+      .update({ updated_at: nowIso })
+      .eq("id", eventId);
 
     return NextResponse.json({
       ok: true,

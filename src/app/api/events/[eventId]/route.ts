@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
-import { getSql } from "@/lib/db";
+import { getAdminSupabase } from "@/lib/db";
 
 const VALID_SCORING = new Set(["VP", "IMP", "MP%", "Cross-IMP"]);
 const VALID_SECONDARY = new Set(["", "VP", "IMP", "MP", "MP%"]);
@@ -44,20 +44,27 @@ export async function PATCH(
       );
     }
 
-    const sql = getSql();
-    await sql`
-      UPDATE events
-      SET
-        name = COALESCE(${body.name ?? null}, name),
-        subtitle = COALESCE(${body.subtitle ?? null}, subtitle),
-        scoring_unit = COALESCE(${body.scoring_unit ?? null}, scoring_unit),
-        secondary_unit = COALESCE(${body.secondary_unit ?? null}, secondary_unit),
-        higher_is_better = COALESCE(${body.higher_is_better ?? null}, higher_is_better),
-        qualify_count = COALESCE(${body.qualify_count ?? null}, qualify_count),
-        boards_per_round = COALESCE(${body.boards_per_round ?? null}, boards_per_round),
-        updated_at = now()
-      WHERE id = ${eventId}
-    `;
+    const patch: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (body.name !== undefined) patch.name = body.name;
+    if (body.subtitle !== undefined) patch.subtitle = body.subtitle;
+    if (body.scoring_unit !== undefined) patch.scoring_unit = body.scoring_unit;
+    if (body.secondary_unit !== undefined)
+      patch.secondary_unit = body.secondary_unit;
+    if (body.higher_is_better !== undefined)
+      patch.higher_is_better = body.higher_is_better;
+    if (body.qualify_count !== undefined)
+      patch.qualify_count = body.qualify_count;
+    if (body.boards_per_round !== undefined)
+      patch.boards_per_round = body.boards_per_round;
+
+    const supabase = await getAdminSupabase();
+    const { error } = await supabase
+      .from("events")
+      .update(patch)
+      .eq("id", eventId);
+    if (error) throw new Error(error.message);
 
     return NextResponse.json({ ok: true });
   } catch (err) {

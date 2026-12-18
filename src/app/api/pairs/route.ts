@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
-import { getSql, toNum } from "@/lib/db";
+import { getAdminSupabase, toNum } from "@/lib/db";
 
 interface PairInput {
   pair_no: number;
@@ -40,34 +40,31 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const sql = getSql();
-    for (const p of list) {
-      const pairNo = Math.floor(toNum(p.pair_no, 0));
-      if (pairNo < 1) continue;
-      const p1 = (p.player1 || `Pemain ${pairNo}A`).trim();
-      const p2 = (p.player2 || `Pemain ${pairNo}B`).trim();
-      const club = (p.club || "").trim();
-      const carryover = toNum(p.carryover, 0);
-      const penalty = toNum(p.penalty, 0);
-      const notes = (p.notes || "").trim();
+    const rows = list
+      .filter((p) => Math.floor(toNum(p.pair_no, 0)) >= 1)
+      .map((p) => {
+        const pairNo = Math.floor(toNum(p.pair_no, 0));
+        return {
+          event_id: eventId,
+          pair_no: pairNo,
+          player1: (p.player1 || `Pemain ${pairNo}A`).trim(),
+          player2: (p.player2 || `Pemain ${pairNo}B`).trim(),
+          club: (p.club || "").trim(),
+          carryover: toNum(p.carryover, 0),
+          penalty: toNum(p.penalty, 0),
+          notes: (p.notes || "").trim(),
+          is_active: true,
+          updated_at: new Date().toISOString(),
+        };
+      });
 
-      await sql`
-        INSERT INTO pairs (event_id, pair_no, player1, player2, club, carryover, penalty, notes, is_active)
-        VALUES (${eventId}, ${pairNo}, ${p1}, ${p2}, ${club}, ${carryover}, ${penalty}, ${notes}, true)
-        ON CONFLICT (event_id, pair_no)
-        DO UPDATE SET
-          player1 = EXCLUDED.player1,
-          player2 = EXCLUDED.player2,
-          club = CASE WHEN EXCLUDED.club <> '' THEN EXCLUDED.club ELSE pairs.club END,
-          carryover = EXCLUDED.carryover,
-          penalty = EXCLUDED.penalty,
-          notes = EXCLUDED.notes,
-          is_active = true,
-          updated_at = now()
-      `;
-    }
+    const supabase = await getAdminSupabase();
+    const { error } = await supabase
+      .from("pairs")
+      .upsert(rows, { onConflict: "event_id,pair_no" });
+    if (error) throw new Error(error.message);
 
-    return NextResponse.json({ ok: true, count: list.length });
+    return NextResponse.json({ ok: true, count: rows.length });
   } catch (err) {
     console.error("POST /api/pairs error:", err);
     return NextResponse.json(
@@ -97,24 +94,27 @@ export async function PATCH(request: NextRequest) {
 
     const id = Math.floor(toNum(body.id, 0));
     if (id < 1) {
-      return NextResponse.json({ error: "ID pasangan tidak valid" }, { status: 400 });
+      return NextResponse.json(
+        { error: "ID pasangan tidak valid" },
+        { status: 400 }
+      );
     }
 
-    const sql = getSql();
-    await sql`
-      UPDATE pairs
-      SET
-        pair_no = COALESCE(${body.pair_no ?? null}, pair_no),
-        player1 = COALESCE(${body.player1?.trim() ?? null}, player1),
-        player2 = COALESCE(${body.player2?.trim() ?? null}, player2),
-        club = COALESCE(${body.club !== undefined ? body.club.trim() : null}, club),
-        carryover = COALESCE(${body.carryover ?? null}, carryover),
-        penalty = COALESCE(${body.penalty ?? null}, penalty),
-        notes = COALESCE(${body.notes !== undefined ? body.notes.trim() : null}, notes),
-        is_active = COALESCE(${body.is_active ?? null}, is_active),
-        updated_at = now()
-      WHERE id = ${id}
-    `;
+    const patch: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (body.pair_no !== undefined) patch.pair_no = body.pair_no;
+    if (body.player1 !== undefined) patch.player1 = body.player1.trim();
+    if (body.player2 !== undefined) patch.player2 = body.player2.trim();
+    if (body.club !== undefined) patch.club = body.club.trim();
+    if (body.carryover !== undefined) patch.carryover = body.carryover;
+    if (body.penalty !== undefined) patch.penalty = body.penalty;
+    if (body.notes !== undefined) patch.notes = body.notes.trim();
+    if (body.is_active !== undefined) patch.is_active = body.is_active;
+
+    const supabase = await getAdminSupabase();
+    const { error } = await supabase.from("pairs").update(patch).eq("id", id);
+    if (error) throw new Error(error.message);
 
     return NextResponse.json({ ok: true });
   } catch (err) {
@@ -135,10 +135,14 @@ export async function DELETE(request: NextRequest) {
     const idParam = request.nextUrl.searchParams.get("id");
     const id = Math.floor(toNum(idParam, 0));
     if (id < 1) {
-      return NextResponse.json({ error: "ID pasangan tidak valid" }, { status: 400 });
+      return NextResponse.json(
+        { error: "ID pasangan tidak valid" },
+        { status: 400 }
+      );
     }
-    const sql = getSql();
-    await sql`DELETE FROM pairs WHERE id = ${id}`;
+    const supabase = await getAdminSupabase();
+    const { error } = await supabase.from("pairs").delete().eq("id", id);
+    if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("DELETE /api/pairs error:", err);
