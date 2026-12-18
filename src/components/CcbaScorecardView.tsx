@@ -1,7 +1,11 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink, Info } from "lucide-react";
+import {
+  getRoundNoForSessionBoard,
+  getSessionForRoundNo,
+} from "@/lib/sessions";
 import type { EventDashboardData } from "@/lib/types";
 import { ContractDisplay, VulBadge } from "./SuitHelpers";
 
@@ -9,7 +13,7 @@ interface Props {
   data: EventDashboardData;
   selectedPairNo: number;
   onSelectPair: (pairNo: number) => void;
-  onSelectBoard: (boardNo: number) => void;
+  onSelectSessionBoard: (dayNo: number, boardNo: number) => void;
   onBackToRanking: () => void;
 }
 
@@ -17,7 +21,7 @@ export default function CcbaScorecardView({
   data,
   selectedPairNo,
   onSelectPair,
-  onSelectBoard,
+  onSelectSessionBoard,
   onBackToRanking,
 }: Props) {
   const { event, pairs, rounds, standings, boardResults, boardDeals } = data;
@@ -26,8 +30,8 @@ export default function CcbaScorecardView({
     () => new Map(pairs.map((p) => [p.id, p])),
     [pairs]
   );
-  const dealByBoard = useMemo(
-    () => new Map(boardDeals.map((d) => [d.board_no, d])),
+  const dealByKey = useMemo(
+    () => new Map(boardDeals.map((d) => [`${d.day_no}:${d.board_no}`, d])),
     [boardDeals]
   );
 
@@ -35,50 +39,61 @@ export default function CcbaScorecardView({
     standings.find((s) => s.pair.pair_no === selectedPairNo) ?? standings[0];
   const pair = activeStanding?.pair;
 
-  // Group all board_results involving this pair by round
+  // Merge boardResults AND Ranks-only round_scores so rounds with only Ranks still appear cleanly!
   const roundGroups = useMemo(() => {
-    if (!pair) return [];
+    if (!pair || !activeStanding) return [];
     const myBoards = boardResults
       .filter((br) => br.ns_pair_id === pair.id || br.ew_pair_id === pair.id)
-      .sort((a, b) => a.board_no - b.board_no);
+      .sort((a, b) => a.day_no - b.day_no || a.board_no - b.board_no);
 
-    const byRound = new Map<
-      number,
-      {
-        roundNo: number;
-        label: string;
-        oppPairNo: number;
-        oppNames: string;
+    type GroupType = {
+      roundNo: number;
+      dayNo: number;
+      sessionShort: string;
+      label: string;
+      oppPairNo: number | null;
+      oppNames: string;
+      dir: "NS" | "EW" | null;
+      totalMp: number;
+      maxMp: number;
+      pctOverride: number | null;
+      boards: {
+        dayNo: number;
+        boardNo: number;
+        vul: string;
         dir: "NS" | "EW";
-        totalMp: number;
-        maxMp: number;
-        boards: {
-          boardNo: number;
-          vul: string;
-          dir: "NS" | "EW";
-          contract: string;
-          declarer: string;
-          lead: string;
-          pairScore: number;
-          mp: number;
-          pct: number;
-          neubergTop: number;
-          optResult: string;
-        }[];
-      }
-    >();
+        contract: string;
+        declarer: string;
+        lead: string;
+        pairScore: number;
+        mp: number;
+        pct: number;
+        neubergTop: number;
+        optResult: string;
+      }[];
+    };
+
+    const byRound = new Map<number, GroupType>();
 
     for (const br of myBoards) {
-      const roundNo = Math.floor((br.board_no - 1) / event.boards_per_round) + 1;
+      const roundNo = getRoundNoForSessionBoard(
+        event.id,
+        br.day_no,
+        br.board_no,
+        event.boards_per_round
+      );
       const rd = rounds.find((r) => r.round_no === roundNo);
+      const sess = getSessionForRoundNo(event.id, roundNo);
       const isNs = br.ns_pair_id === pair.id;
       const oppId = isNs ? br.ew_pair_id : br.ns_pair_id;
       const oppPair = pairById.get(oppId);
-      const deal = dealByBoard.get(br.board_no);
+      const deal = dealByKey.get(`${br.day_no}:${br.board_no}`);
 
       if (!byRound.has(roundNo)) {
         byRound.set(roundNo, {
           roundNo,
+          dayNo: br.day_no,
+          sessionShort: sess.shortLabel,
           label: rd?.label ?? `R${roundNo}`,
           oppPairNo: isNs ? br.ew_pair_no : br.ns_pair_no,
           oppNames: oppPair
@@ -87,6 +102,7 @@ export default function CcbaScorecardView({
           dir: isNs ? "NS" : "EW",
           totalMp: 0,
           maxMp: 0,
+          pctOverride: null,
           boards: [],
         });
       }
@@ -99,6 +115,7 @@ export default function CcbaScorecardView({
       grp.totalMp += mp;
       grp.maxMp += br.neuberg_top;
       grp.boards.push({
+        dayNo: br.day_no,
         boardNo: br.board_no,
         vul: deal?.vulnerability ?? "None",
         dir: isNs ? "NS" : "EW",
@@ -113,8 +130,39 @@ export default function CcbaScorecardView({
       });
     }
 
+    // Also include rounds that have Rank scores (round_scores) even if Travellers haven't been uploaded yet!
+    for (const [rNoStr, res] of Object.entries(activeStanding.roundMap)) {
+      const roundNo = Number(rNoStr);
+      if (byRound.has(roundNo)) continue;
+      const rd = rounds.find((r) => r.round_no === roundNo);
+      const sess = getSessionForRoundNo(event.id, roundNo);
+      byRound.set(roundNo, {
+        roundNo,
+        dayNo: sess.dayNo,
+        sessionShort: sess.shortLabel,
+        label: rd?.label ?? res.label,
+        oppPairNo: null,
+        oppNames: "",
+        dir: null,
+        totalMp: res.secondary_score ?? 0,
+        maxMp: event.max_mp_per_round,
+        pctOverride: res.net_score,
+        boards: [],
+      });
+    }
+
     return Array.from(byRound.values()).sort((a, b) => a.roundNo - b.roundNo);
-  }, [pair, boardResults, event.boards_per_round, rounds, pairById, dealByBoard]);
+  }, [
+    pair,
+    activeStanding,
+    boardResults,
+    event.id,
+    event.boards_per_round,
+    event.max_mp_per_round,
+    rounds,
+    pairById,
+    dealByKey,
+  ]);
 
   if (!pair || !activeStanding) {
     return (
@@ -124,16 +172,21 @@ export default function CcbaScorecardView({
     );
   }
 
-  // Round-by-round % sparkline
   const chartW = 460;
   const chartH = 74;
   const pts = roundGroups.map((g, idx) => {
-    const pct = g.maxMp > 0 ? (g.totalMp / g.maxMp) * 100 : 50;
+    const pct =
+      g.pctOverride !== null
+        ? g.pctOverride
+        : g.maxMp > 0
+          ? (g.totalMp / g.maxMp) * 100
+          : 50;
     const x =
       roundGroups.length <= 1
         ? chartW / 2
         : 20 + (idx / (roundGroups.length - 1)) * (chartW - 40);
-    const y = chartH - 12 - (Math.min(100, Math.max(0, pct)) / 100) * (chartH - 24);
+    const y =
+      chartH - 12 - (Math.min(100, Math.max(0, pct)) / 100) * (chartH - 24);
     return { x, y, pct, label: g.label };
   });
 
@@ -182,7 +235,7 @@ export default function CcbaScorecardView({
         </select>
       </div>
 
-      {/* Pair Header Banner (CCBA Style) */}
+      {/* Pair Header Banner */}
       <div className="overflow-hidden rounded-lg border border-[#c9d7e8] bg-white shadow-2xs">
         <div className="bg-gradient-to-r from-[#16447a] to-[#1e5799] px-4 py-3.5 text-white">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -225,12 +278,16 @@ export default function CcbaScorecardView({
           </div>
         </div>
 
-        {/* Round summary chips + SVG trendline */}
         {roundGroups.length > 0 && (
           <div className="grid items-center gap-4 border-b border-slate-200 bg-[#f7fafd] px-4 py-3 lg:grid-cols-2">
             <div className="flex flex-wrap gap-1.5">
               {roundGroups.map((g) => {
-                const pct = g.maxMp > 0 ? (g.totalMp / g.maxMp) * 100 : 0;
+                const pct =
+                  g.pctOverride !== null
+                    ? g.pctOverride
+                    : g.maxMp > 0
+                      ? (g.totalMp / g.maxMp) * 100
+                      : 0;
                 return (
                   <div
                     key={g.roundNo}
@@ -257,7 +314,6 @@ export default function CcbaScorecardView({
                 <span className="font-mono">{roundGroups.length} ronde</span>
               </div>
               <svg viewBox={`0 0 ${chartW} ${chartH}`} className="h-16 w-full">
-                {/* 50% baseline */}
                 <line
                   x1="12"
                   y1={chartH / 2}
@@ -294,16 +350,20 @@ export default function CcbaScorecardView({
         )}
       </div>
 
-      {/* Round-by-Round Detailed Scorecard Tables */}
+      {/* Round-by-Round Scorecard Tables */}
       {roundGroups.length === 0 ? (
         <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
-          Belum ada catatan papan (Traveller) untuk pasangan ini.
+          Belum ada catatan skor untuk pasangan ini.
         </div>
       ) : (
         <div className="space-y-4">
           {roundGroups.map((grp) => {
             const roundPct =
-              grp.maxMp > 0 ? (grp.totalMp / grp.maxMp) * 100 : 0;
+              grp.pctOverride !== null
+                ? grp.pctOverride
+                : grp.maxMp > 0
+                  ? (grp.totalMp / grp.maxMp) * 100
+                  : 0;
             return (
               <div
                 key={grp.roundNo}
@@ -314,115 +374,140 @@ export default function CcbaScorecardView({
                     <span className="rounded bg-[#16447a] px-2 py-0.5 font-mono font-bold text-white">
                       {grp.label}
                     </span>
-                    <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700">
-                      {grp.dir}
+                    <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                      {grp.sessionShort}
                     </span>
-                    <span className="text-slate-700">
-                      vs{" "}
-                      <button
-                        onClick={() => onSelectPair(grp.oppPairNo)}
-                        className="font-bold text-[#16447a] hover:underline"
-                      >
-                        #{grp.oppPairNo} {grp.oppNames}
-                      </button>
-                    </span>
+                    {grp.dir && (
+                      <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700">
+                        {grp.dir}
+                      </span>
+                    )}
+                    {grp.oppPairNo !== null ? (
+                      <span className="text-slate-700">
+                        vs{" "}
+                        <button
+                          onClick={() => onSelectPair(grp.oppPairNo!)}
+                          className="font-bold text-[#16447a] hover:underline"
+                        >
+                          #{grp.oppPairNo} {grp.oppNames}
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="text-amber-800">
+                        (Skor dari Ranks — Traveller belum diunggah)
+                      </span>
+                    )}
                   </div>
                   <div className="font-mono font-bold text-[#102f54] tabular-nums">
                     Subtotal: {grp.totalMp} / {grp.maxMp} MP ({roundPct.toFixed(2)}%)
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase">
-                        <th className="w-16 px-3 py-2 text-center">Bd</th>
-                        <th className="w-14 px-2 py-2 text-center">Vul</th>
-                        <th className="w-12 px-2 py-2 text-center">Dir</th>
-                        <th className="w-24 px-3 py-2">Contract</th>
-                        <th className="w-12 px-2 py-2 text-center">By</th>
-                        <th className="w-20 px-3 py-2 text-right">Score</th>
-                        <th className="w-16 px-3 py-2 text-right">MP</th>
-                        <th className="w-28 px-3 py-2 text-right">%</th>
-                        <th className="hidden px-3 py-2 sm:table-cell">
-                          Optimum (DD)
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {grp.boards.map((b) => (
-                        <tr
-                          key={b.boardNo}
-                          onClick={() => onSelectBoard(b.boardNo)}
-                          className="cursor-pointer transition hover:bg-[#edf4fc]"
-                        >
-                          <td className="px-3 py-2 text-center">
-                            <span className="inline-flex items-center gap-1 rounded border border-[#c9d7e8] bg-[#f4f8fd] px-2 py-0.5 font-mono font-bold text-[#16447a]">
-                              {b.boardNo}
-                              <ExternalLink className="h-2.5 w-2.5 opacity-60" />
-                            </span>
-                          </td>
-                          <td className="px-2 py-2 text-center">
-                            <VulBadge vul={b.vul} compact />
-                          </td>
-                          <td className="px-2 py-2 text-center font-mono font-semibold text-slate-600">
-                            {b.dir}
-                          </td>
-                          <td className="px-3 py-2">
-                            <ContractDisplay contract={b.contract} />
-                          </td>
-                          <td className="px-2 py-2 text-center font-mono font-bold text-slate-700">
-                            {b.declarer || "—"}
-                          </td>
-                          <td
-                            className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
-                              b.pairScore > 0
-                                ? "text-emerald-700"
-                                : b.pairScore < 0
-                                  ? "text-rose-600"
-                                  : "text-slate-500"
-                            }`}
-                          >
-                            {b.pairScore > 0 ? `+${b.pairScore}` : b.pairScore}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono font-bold text-slate-900 tabular-nums">
-                            {b.mp}
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <div className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-slate-200 sm:block">
-                                <div
-                                  className={`h-full ${
-                                    b.pct >= 60
-                                      ? "bg-emerald-600"
-                                      : b.pct <= 40
-                                        ? "bg-rose-500"
-                                        : "bg-[#16447a]"
-                                  }`}
-                                  style={{ width: `${Math.min(100, b.pct)}%` }}
-                                />
-                              </div>
-                              <span
-                                className={`w-12 font-mono font-bold tabular-nums ${
-                                  b.pct >= 65
-                                    ? "text-emerald-700"
-                                    : b.pct <= 35
-                                      ? "text-rose-600"
-                                      : "text-slate-800"
-                                }`}
-                              >
-                                {b.pct.toFixed(1)}%
-                              </span>
-                            </div>
-                          </td>
-                          <td className="hidden px-3 py-2 font-mono text-[11px] text-slate-500 sm:table-cell">
-                            {b.optResult || "—"}
-                          </td>
+                {grp.boards.length === 0 ? (
+                  <div className="flex items-center gap-2 bg-amber-50/40 px-4 py-3 text-xs text-amber-900">
+                    <Info className="h-4 w-4 shrink-0 text-amber-700" />
+                    <span>
+                      Ronde ini baru memiliki skor rekap dari file <strong>Ranks</strong>.
+                      Rincian papan per papan akan otomatis muncul setelah file{" "}
+                      <code>Travellers-*.xlsx</code> &amp; <code>Hand Record</code>{" "}
+                      untuk {grp.sessionShort} diunggah.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase">
+                          <th className="w-16 px-3 py-2 text-center">Bd</th>
+                          <th className="w-14 px-2 py-2 text-center">Vul</th>
+                          <th className="w-12 px-2 py-2 text-center">Dir</th>
+                          <th className="w-24 px-3 py-2">Contract</th>
+                          <th className="w-12 px-2 py-2 text-center">By</th>
+                          <th className="w-20 px-3 py-2 text-right">Score</th>
+                          <th className="w-16 px-3 py-2 text-right">MP</th>
+                          <th className="w-28 px-3 py-2 text-right">%</th>
+                          <th className="hidden px-3 py-2 sm:table-cell">
+                            Optimum (DD)
+                          </th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {grp.boards.map((b) => (
+                          <tr
+                            key={`${b.dayNo}-${b.boardNo}`}
+                            onClick={() =>
+                              onSelectSessionBoard(b.dayNo, b.boardNo)
+                            }
+                            className="cursor-pointer transition hover:bg-[#edf4fc]"
+                          >
+                            <td className="px-3 py-2 text-center">
+                              <span className="inline-flex items-center gap-1 rounded border border-[#c9d7e8] bg-[#f4f8fd] px-2 py-0.5 font-mono font-bold text-[#16447a]">
+                                {b.boardNo}
+                                <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                              </span>
+                            </td>
+                            <td className="px-2 py-2 text-center">
+                              <VulBadge vul={b.vul} compact />
+                            </td>
+                            <td className="px-2 py-2 text-center font-mono font-semibold text-slate-600">
+                              {b.dir}
+                            </td>
+                            <td className="px-3 py-2">
+                              <ContractDisplay contract={b.contract} />
+                            </td>
+                            <td className="px-2 py-2 text-center font-mono font-bold text-slate-700">
+                              {b.declarer || "—"}
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
+                                b.pairScore > 0
+                                  ? "text-emerald-700"
+                                  : b.pairScore < 0
+                                    ? "text-rose-600"
+                                    : "text-slate-500"
+                              }`}
+                            >
+                              {b.pairScore > 0 ? `+${b.pairScore}` : b.pairScore}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-bold text-slate-900 tabular-nums">
+                              {b.mp}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <div className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-slate-200 sm:block">
+                                  <div
+                                    className={`h-full ${
+                                      b.pct >= 60
+                                        ? "bg-emerald-600"
+                                        : b.pct <= 40
+                                          ? "bg-rose-500"
+                                          : "bg-[#16447a]"
+                                    }`}
+                                    style={{ width: `${Math.min(100, b.pct)}%` }}
+                                  />
+                                </div>
+                                <span
+                                  className={`w-12 font-mono font-bold tabular-nums ${
+                                    b.pct >= 65
+                                      ? "text-emerald-700"
+                                      : b.pct <= 35
+                                        ? "text-rose-600"
+                                        : "text-slate-800"
+                                  }`}
+                                >
+                                  {b.pct.toFixed(1)}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="hidden px-3 py-2 font-mono text-[11px] text-slate-500 sm:table-cell">
+                              {b.optResult || "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             );
           })}

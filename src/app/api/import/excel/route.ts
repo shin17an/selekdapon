@@ -6,6 +6,8 @@ import {
   parseJeffSmithRanksBuffer,
   parseJeffSmithTravellersBuffer,
 } from "@/lib/jeffsmith-excel";
+import { getSessionByDayNo, getSessionForRoundNo } from "@/lib/sessions";
+import type { EventId } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
   if (!(await isAdminAuthenticated())) {
@@ -15,10 +17,11 @@ export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
-    const eventId = String(formData.get("event_id") || "putra");
-    const dayNo = Math.max(1, Number(formData.get("day_no") || 1));
-    const roundOffset = Math.max(0, Number(formData.get("round_offset") || 0));
+    const rawEventId = String(formData.get("event_id") || "putra");
+    const dayNo = Math.max(1, Math.min(4, Number(formData.get("day_no") || 1)));
     const targetRoundId = Number(formData.get("round_id") || 0);
+    const rankMode = String(formData.get("rank_mode") || "auto"); // auto | cumulative_session | single_round
+    const expectedKind = String(formData.get("expected_kind") || ""); // optional: 'ranks' | 'travellers'
 
     if (!file) {
       return NextResponse.json(
@@ -26,12 +29,13 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (eventId !== "putra" && eventId !== "putri") {
+    if (rawEventId !== "putra" && rawEventId !== "putri") {
       return NextResponse.json(
         { error: "event_id tidak valid." },
         { status: 400 }
       );
     }
+    const eventId: EventId = rawEventId;
 
     const arrayBuffer = await file.arrayBuffer();
     const kind = detectJeffSmithExcelKind(arrayBuffer);
@@ -40,6 +44,14 @@ export async function POST(request: NextRequest) {
         {
           error:
             "Format Excel Jeff Smith tidak dikenali. Gunakan file export Ranks (RK*.xlsx/.xls) atau Travellers (*.xlsx).",
+        },
+        { status: 400 }
+      );
+    }
+    if (expectedKind && expectedKind !== kind) {
+      return NextResponse.json(
+        {
+          error: `File terdeteksi sebagai '${kind}', bukan '${expectedKind}'. Unggah pada kotak yang sesuai.`,
         },
         { status: 400 }
       );
@@ -87,6 +99,14 @@ export async function POST(request: NextRequest) {
         ]
       )
     );
+    const roundById = new Map<number, { roundNo: number; label: string }>(
+      (roundsRes.data ?? []).map(
+        (r: { id: number; round_no: number; label: string }) => [
+          toNum(r.id),
+          { roundNo: toNum(r.round_no), label: String(r.label) },
+        ]
+      )
+    );
 
     if (kind === "ranks") {
       const parsed = parseJeffSmithRanksBuffer(arrayBuffer);
@@ -109,29 +129,100 @@ export async function POST(request: NextRequest) {
         pairIdByNo.set(toNum(p.pair_no), toNum(p.id));
       }
 
+      let modeUsed = "single_round";
+      let targetLabel = "";
+
       if (targetRoundId > 0) {
-        const rsRows = parsed.rows
+        const targetInfo = roundById.get(targetRoundId);
+        targetLabel = targetInfo?.label ?? "";
+
+        // Detect if Jeff Smith Ranks file is cumulative across the session (Bds > boardsPerRound)
+        const sampleBoards = parsed.rows[0]?.boards ?? boardsPerRound;
+        const isCumulative =
+          rankMode === "cumulative_session" ||
+          (rankMode === "auto" && sampleBoards > boardsPerRound);
+
+        const prevMpByPairId = new Map<number, number>();
+        if (isCumulative && targetInfo) {
+          modeUsed = "cumulative_session";
+          const sess = getSessionForRoundNo(eventId, targetInfo.roundNo);
+          const prevRoundIds: number[] = [];
+          for (let rn = sess.roundStart; rn < targetInfo.roundNo; rn++) {
+            const pr = roundByNo.get(rn);
+            if (pr) prevRoundIds.push(pr.id);
+          }
+          if (prevRoundIds.length > 0) {
+            const prevRes = await supabase
+              .from("round_scores")
+              .select("pair_id, secondary_score")
+              .in("round_id", prevRoundIds);
+            if (prevRes.error) throw new Error(prevRes.error.message);
+            for (const row of (prevRes.data ?? []) as {
+              pair_id: number;
+              secondary_score: number | null;
+            }[]) {
+              const pid = toNum(row.pair_id);
+              prevMpByPairId.set(
+                pid,
+                (prevMpByPairId.get(pid) ?? 0) + toNum(row.secondary_score, 0)
+              );
+            }
+          }
+        }
+
+        const computed = parsed.rows
           .map((r) => {
             const pairId = pairIdByNo.get(r.pairNo);
             if (!pairId) return null;
+            const prevMp = prevMpByPairId.get(pairId) ?? 0;
+            const roundMp =
+              modeUsed === "cumulative_session"
+                ? Math.round((r.totalMp - prevMp) * 100) / 100
+                : r.totalMp;
+            const roundPct =
+              modeUsed === "cumulative_session"
+                ? Math.round((roundMp / maxMpPerRound) * 10000) / 100
+                : r.pctScore;
             return {
-              round_id: targetRoundId,
-              pair_id: pairId,
-              score: r.pctScore,
-              secondary_score: r.totalMp,
-              adjustment: 0,
-              rank_in_round: r.rank,
-              note: "",
-              updated_at: nowIso,
+              pairId,
+              roundMp,
+              roundPct,
+              rank: r.rank,
             };
           })
           .filter((row): row is NonNullable<typeof row> => row !== null);
+
+        // Compute rank within this single round
+        const sorted = [...computed].sort((a, b) => b.roundMp - a.roundMp);
+        const rankMap = new Map<number, number>();
+        sorted.forEach((e, idx) => {
+          const prev = idx > 0 ? sorted[idx - 1] : null;
+          rankMap.set(
+            e.pairId,
+            prev && prev.roundMp === e.roundMp
+              ? rankMap.get(prev.pairId)!
+              : idx + 1
+          );
+        });
+
+        const rsRows = computed.map((c) => ({
+          round_id: targetRoundId,
+          pair_id: c.pairId,
+          score: c.roundPct,
+          secondary_score: c.roundMp,
+          adjustment: 0,
+          rank_in_round: rankMap.get(c.pairId) ?? c.rank,
+          note: "",
+          updated_at: nowIso,
+        }));
+
         if (rsRows.length > 0) {
           const upRs = await supabase
             .from("round_scores")
             .upsert(rsRows, { onConflict: "round_id,pair_id" });
           if (upRs.error) throw new Error(upRs.error.message);
         }
+
         await supabase
           .from("rounds")
           .update({
@@ -148,18 +239,30 @@ export async function POST(request: NextRequest) {
         source_type: "jeffsmith_excel_ranks",
         filename: file.name.slice(0, 180),
         rows_imported: parsed.rows.length,
-        summary: `Import Excel Ranks (${parsed.rows.length} pasangan)`,
+        summary: `Import Ranks ${targetLabel || ""} (${parsed.rows.length} pasangan • mode ${modeUsed})`,
       });
+
+      await supabase
+        .from("events")
+        .update({ updated_at: nowIso })
+        .eq("id", eventId);
 
       return NextResponse.json({
         ok: true,
         kind: "ranks",
+        modeUsed,
         rowsImported: parsed.rows.length,
-        message: `Berhasil mengimpor Ranks (${parsed.rows.length} pasangan) dari ${file.name}.`,
+        message: `Berhasil mengimpor Ranks ${targetLabel} (${parsed.rows.length} pasangan${
+          modeUsed === "cumulative_session"
+            ? ", otomatis hitung selisih MP dari ronde sebelumnya di sesi ini"
+            : ""
+        }) dari ${file.name}.`,
       });
     }
 
     // kind === "travellers"
+    const session = getSessionByDayNo(eventId, dayNo);
+    const roundOffset = session.roundOffset;
     const parsed = parseJeffSmithTravellersBuffer(arrayBuffer, neubergTop);
     const affectedRounds = new Set<number>();
     const roundPairMp = new Map<string, number>();
@@ -266,7 +369,7 @@ export async function POST(request: NextRequest) {
       source_type: "jeffsmith_excel_travellers",
       filename: file.name.slice(0, 180),
       rows_imported: parsed.rows.length,
-      summary: `Import Travellers Hari ${dayNo}: ${parsed.boards.length} papan, ${parsed.rows.length} hasil meja (${affectedRounds.size} ronde)`,
+      summary: `Import Travellers ${session.shortLabel}: ${parsed.boards.length} papan, ${parsed.rows.length} hasil meja (${affectedRounds.size} ronde tersinkron)`,
     });
 
     await supabase
@@ -277,10 +380,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       ok: true,
       kind: "travellers",
+      dayNo,
       boardsImported: parsed.boards.length,
       rowsImported: parsed.rows.length,
       roundsUpdated: affectedRounds.size,
-      message: `Berhasil mengimpor ${parsed.boards.length} papan (${parsed.rows.length} hasil meja, ${affectedRounds.size} ronde terupdate) dari ${file.name}.`,
+      message: `Berhasil mengimpor Travellers ${session.shortLabel}: ${parsed.boards.length} papan (${parsed.rows.length} hasil meja, ${affectedRounds.size} ronde tersinkron) dari ${file.name}.`,
     });
   } catch (err) {
     console.error("POST /api/import/excel error:", err);

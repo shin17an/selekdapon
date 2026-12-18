@@ -29,6 +29,7 @@ import {
   generateSampleUsebioXml,
   parseJeffSmithContent,
 } from "@/lib/jeffsmith-parser";
+import { getSessionsForEvent } from "@/lib/sessions";
 import type {
   EventDashboardData,
   JeffSmithParseResult,
@@ -244,7 +245,8 @@ function ScoreImportSection({
   initialRoundId: number | null;
   onDataMutated: (msg: string) => Promise<void>;
 }) {
-  const { event, pairs, rounds, scores, importLogs } = data;
+  const { event, pairs, rounds, scores, boardDeals, boardResults, importLogs } = data;
+  const sessions = getSessionsForEvent(event.id);
 
   const defaultRoundId = useMemo(() => {
     if (initialRoundId && rounds.some((r) => r.id === initialRoundId)) {
@@ -267,11 +269,9 @@ function ScoreImportSection({
   const [parseResult, setParseResult] = useState<JeffSmithParseResult | null>(
     null
   );
-  const [excelDayNo, setExcelDayNo] = useState(2);
-  const [excelRoundOffset, setExcelRoundOffset] = useState(
-    event.id === "putra" ? 7 : 6
-  );
-  const [excelUploading, setExcelUploading] = useState(false);
+  const [selectedSessionDayNo, setSelectedSessionDayNo] = useState<number>(2);
+  const [rankMode, setRankMode] = useState<"auto" | "cumulative_session" | "single_round">("auto");
+  const [uploadingPillar, setUploadingPillar] = useState<"" | "ranks" | "travellers" | "hands">("");
 
   // Editable grid rows (used for both Manual AND Preview/Edit of imported data)
   const [rows, setRows] = useState<EditableScoreRow[]>([]);
@@ -381,20 +381,47 @@ function ScoreImportSection({
     setRows(Array.from(byPairNo.values()).sort((a, b) => a.pairNo - b.pairNo));
   };
 
-  const handleExcelDirectUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>
+  // Coverage summary per session (Ranks / Travellers / Hand Records)
+  const sessionCoverage = useMemo(() => {
+    return sessions.map((s) => {
+      const sessRounds = rounds.filter(
+        (r) => r.round_no >= s.roundStart && r.round_no <= s.roundEnd
+      );
+      const completedCount = sessRounds.filter(
+        (r) => r.status === "completed"
+      ).length;
+      const dealBoards = new Set(
+        boardDeals.filter((d) => d.day_no === s.dayNo).map((d) => d.board_no)
+      ).size;
+      const travRows = boardResults.filter((r) => r.day_no === s.dayNo);
+      const travBoards = new Set(travRows.map((r) => r.board_no)).size;
+      return {
+        session: s,
+        totalRounds: sessRounds.length,
+        completedRounds: completedCount,
+        dealBoards,
+        travBoards,
+        travTables: travRows.length,
+      };
+    });
+  }, [sessions, rounds, boardDeals, boardResults]);
+
+  const handleUploadRanksOrTravellers = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    expectedKind: "ranks" | "travellers"
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setExcelUploading(true);
+    setUploadingPillar(expectedKind);
     setError("");
     try {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("event_id", event.id);
-      fd.append("day_no", String(excelDayNo));
-      fd.append("round_offset", String(excelRoundOffset));
+      fd.append("day_no", String(selectedSessionDayNo));
       fd.append("round_id", String(selectedRoundId));
+      fd.append("rank_mode", rankMode);
+      fd.append("expected_kind", expectedKind);
 
       const res = await fetch("/api/import/excel", {
         method: "POST",
@@ -402,14 +429,45 @@ function ScoreImportSection({
       });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error || "Gagal mengimpor file Excel Jeff Smith.");
+        setError(json.error || `Gagal mengimpor ${expectedKind}.`);
       } else {
-        await onDataMutated(json.message || "Berhasil mengimpor Excel Jeff Smith!");
+        await onDataMutated(json.message || "Berhasil mengimpor Excel!");
       }
     } catch {
       setError("Gagal menghubungi server saat upload Excel.");
     } finally {
-      setExcelUploading(false);
+      setUploadingPillar("");
+      e.target.value = "";
+    }
+  };
+
+  const handleUploadHandRecords = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPillar("hands");
+    setError("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("event_id", event.id);
+      fd.append("day_no", String(selectedSessionDayNo));
+
+      const res = await fetch("/api/import/hand-records", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Gagal mengimpor file Hand Record.");
+      } else {
+        await onDataMutated(json.message || "Hand Record berhasil diimpor!");
+      }
+    } catch {
+      setError("Gagal menghubungi server saat upload Hand Record.");
+    } finally {
+      setUploadingPillar("");
       e.target.value = "";
     }
   };
@@ -417,11 +475,6 @@ function ScoreImportSection({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const ext = file.name.toLowerCase().split(".").pop() || "";
-    if (ext === "xlsx" || ext === "xls") {
-      await handleExcelDirectUpload(e);
-      return;
-    }
     const text = await file.text();
     const parsed = parseJeffSmithContent(text, file.name);
     applyParsedToGrid(parsed, file.name);
@@ -622,93 +675,298 @@ function ScoreImportSection({
           </div>
         </div>
 
-        {/* Mode 1: Upload File Jeff Smith */}
+        {/* Mode 1: 3-Pilar Upload & Sync Hub (Ranks, Travellers, Hand Records) */}
         {mode === "file" && (
-          <div className="mt-4 space-y-3">
-            {/* Direct Excel Uploader (.xlsx / .xls) */}
-            <div className="rounded-xl border-2 border-[#16447a]/30 bg-[#edf4fc] p-4">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="mt-4 space-y-4">
+            {/* Session Completeness Overview Table */}
+            <div className="overflow-hidden rounded-xl border border-[#c9d7e8] bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#c9d7e8] bg-[#e9f1fb] px-4 py-2">
+                <span className="text-xs font-bold text-[#102f54]">
+                  Status Kelengkapan Data per Sesi ({event.name}) — Klik sesi untuk memilih target upload
+                </span>
+                <span className="text-[11px] text-slate-600">
+                  Skema 3-Pilar: Ranks + Travellers + Hand Record
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase">
+                    <tr>
+                      <th className="px-3 py-2">Sesi &amp; Ronde</th>
+                      <th className="px-3 py-2 text-center">1. Ranks / Skor Ronde</th>
+                      <th className="px-3 py-2 text-center">2. Traveller Meja</th>
+                      <th className="px-3 py-2 text-center">3. Hand Record</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {sessionCoverage.map((row) => {
+                      const selected = row.session.dayNo === selectedSessionDayNo;
+                      const ranksFull = row.completedRounds >= row.totalRounds && row.totalRounds > 0;
+                      const travFull = row.travBoards >= row.session.expectedBoards;
+                      const dealsFull = row.dealBoards >= row.session.expectedBoards;
+                      return (
+                        <tr
+                          key={row.session.dayNo}
+                          onClick={() => setSelectedSessionDayNo(row.session.dayNo)}
+                          className={`cursor-pointer transition ${
+                            selected
+                              ? "bg-[#e9f1fb]/80 font-semibold"
+                              : "hover:bg-slate-50"
+                          }`}
+                        >
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`h-2.5 w-2.5 rounded-full ${
+                                  selected ? "bg-[#16447a]" : "bg-slate-300"
+                                }`}
+                              />
+                              <div>
+                                <div className="font-bold text-slate-900">
+                                  {row.session.shortLabel}
+                                </div>
+                                <div className="text-[10px] text-slate-500">
+                                  Ronde {row.session.roundStart}–{row.session.roundEnd} • Target{" "}
+                                  {row.session.expectedBoards} papan
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <span
+                              className={`inline-block rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                ranksFull
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : row.completedRounds > 0
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-slate-100 text-slate-500"
+                              }`}
+                            >
+                              {row.completedRounds}/{row.totalRounds} ronde
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <span
+                              className={`inline-block rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                travFull
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : row.travBoards > 0
+                                    ? "bg-amber-100 text-amber-800"
+                                    : row.completedRounds > 0
+                                      ? "bg-rose-100 text-rose-700"
+                                      : "bg-slate-100 text-slate-500"
+                              }`}
+                            >
+                              {row.travBoards > 0
+                                ? `${row.travBoards}/${row.session.expectedBoards} papan (${row.travTables} meja)`
+                                : "Belum tersedia"}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <span
+                              className={`inline-block rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                dealsFull
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : row.dealBoards > 0
+                                    ? "bg-amber-100 text-amber-800"
+                                    : row.completedRounds > 0 || row.travBoards > 0
+                                      ? "bg-rose-100 text-rose-700"
+                                      : "bg-slate-100 text-slate-500"
+                              }`}
+                            >
+                              {row.dealBoards > 0
+                                ? `${row.dealBoards}/${row.session.expectedBoards} papan`
+                                : "Belum tersedia"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* 3-Pillar Upload Cards */}
+            <div className="grid gap-3 lg:grid-cols-3">
+              {/* Pilar 1: Ranks */}
+              <div className="flex flex-col justify-between rounded-xl border-2 border-[#16447a]/25 bg-[#f4f8fd] p-4">
                 <div>
-                  <h3 className="text-sm font-bold text-[#102f54]">
-                    Upload Langsung Excel Jeff Smith (`.xlsx` / `.xls`) — Travellers atau Ranks
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    Unggah file <code className="font-mono">Travellers-*.xlsx</code> atau{" "}
-                    <code className="font-mono">RKPA/RKPI*.xlsx/.xls</code> dari PairsScorer 8.1.4.
-                    Otomatis memperbarui Ranking, Scorecard, dan Papan Traveller!
+                  <span className="inline-block rounded bg-[#16447a] px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                    PILAR 1 • RANKS
+                  </span>
+                  <h4 className="mt-1.5 text-sm font-bold text-[#102f54]">
+                    Upload / Perbarui Ranks
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    File <code className="font-mono">RKPA*.xlsx</code> /{" "}
+                    <code className="font-mono">RKPI*.xls</code> dari Jeff Smith.
+                    Langsung update Klasemen untuk ronde terpilih di atas (
+                    <strong>{currentRound?.label}</strong>).
                   </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
-                    <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                      Hari ke-:
-                      <input
-                        type="number"
-                        min={1}
-                        max={5}
-                        value={excelDayNo}
-                        onChange={(e) => setExcelDayNo(Number(e.target.value))}
-                        className="w-14 rounded border border-[#c9d7e8] bg-white px-2 py-0.5 font-mono"
-                      />
+                  <div className="mt-2.5">
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                      Mode Skor File RK
                     </label>
-                    <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                      Offset Ronde Sebelumnya:
-                      <input
-                        type="number"
-                        min={0}
-                        max={30}
-                        value={excelRoundOffset}
-                        onChange={(e) =>
-                          setExcelRoundOffset(Number(e.target.value))
-                        }
-                        className="w-16 rounded border border-[#c9d7e8] bg-white px-2 py-0.5 font-mono"
-                        title="Hari 1 = 0, Hari 2 Putra = 7 (karena Hari 1 selesai 7 ronde), Hari 2 Putri = 6"
-                      />
-                    </label>
+                    <select
+                      value={rankMode}
+                      onChange={(e) =>
+                        setRankMode(
+                          e.target.value as
+                            | "auto"
+                            | "cumulative_session"
+                            | "single_round"
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#c9d7e8] bg-white px-2 py-1.5 text-xs font-medium text-slate-800"
+                    >
+                      <option value="auto">
+                        Otomatis (deteksi kumulatif sesi)
+                      </option>
+                      <option value="cumulative_session">
+                        Kumulatif Sesi (kurangi ronde sblmnya)
+                      </option>
+                      <option value="single_round">
+                        Skor 1 Ronde Tunggal
+                      </option>
+                    </select>
                   </div>
                 </div>
-                <label className="shrink-0 cursor-pointer rounded-xl bg-[#16447a] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#103560]">
-                  {excelUploading ? "Mengimpor Excel..." : "Upload .xlsx / .xls"}
+                <label className="mt-3 block cursor-pointer rounded-xl bg-[#16447a] px-3 py-2 text-center text-xs font-bold text-white shadow-xs transition hover:bg-[#103560]">
+                  {uploadingPillar === "ranks"
+                    ? "Mengimpor Ranks..."
+                    : "Upload Ranks (.xlsx / .xls)"}
                   <input
                     type="file"
                     accept=".xlsx,.xls"
-                    onChange={handleExcelDirectUpload}
-                    disabled={excelUploading}
+                    onChange={(e) => handleUploadRanksOrTravellers(e, "ranks")}
+                    disabled={uploadingPillar !== ""}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {/* Pilar 2: Travellers */}
+              <div className="flex flex-col justify-between rounded-xl border-2 border-emerald-600/30 bg-emerald-50/50 p-4">
+                <div>
+                  <span className="inline-block rounded bg-emerald-700 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                    PILAR 2 • TRAVELLERS
+                  </span>
+                  <h4 className="mt-1.5 text-sm font-bold text-emerald-950">
+                    Upload / Perbarui Travellers
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    File <code className="font-mono">Travellers-*.xlsx</code> dari
+                    Jeff Smith. Mengisi rincian kontrak tiap meja, Personal
+                    Scorecard, dan sinkronisasi ulang MP tiap ronde.
+                  </p>
+                  <div className="mt-2.5">
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                      Target Sesi Papan
+                    </label>
+                    <select
+                      value={selectedSessionDayNo}
+                      onChange={(e) =>
+                        setSelectedSessionDayNo(Number(e.target.value))
+                      }
+                      className="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-800"
+                    >
+                      {sessions.map((s) => (
+                        <option key={s.dayNo} value={s.dayNo}>
+                          {s.shortLabel} (R{s.roundStart}–R{s.roundEnd})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <label className="mt-3 block cursor-pointer rounded-xl bg-emerald-700 px-3 py-2 text-center text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800">
+                  {uploadingPillar === "travellers"
+                    ? "Mengimpor Travellers..."
+                    : "Upload Travellers (.xlsx / .xls)"}
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={(e) =>
+                      handleUploadRanksOrTravellers(e, "travellers")
+                    }
+                    disabled={uploadingPillar !== ""}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {/* Pilar 3: Hand Records */}
+              <div className="flex flex-col justify-between rounded-xl border-2 border-amber-500/35 bg-amber-50/50 p-4">
+                <div>
+                  <span className="inline-block rounded bg-amber-700 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                    PILAR 3 • HAND RECORD
+                  </span>
+                  <h4 className="mt-1.5 text-sm font-bold text-amber-950">
+                    Upload / Perbarui Hand Record
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    File <strong className="font-mono">BOS PDF (.pdf)</strong>,{" "}
+                    <strong className="font-mono">PBN (.pbn)</strong>, atau{" "}
+                    <strong className="font-mono">JSON (.json)</strong>. Otomatis
+                    ekstrak 4 tangan, HCP, Double Dummy, Opt Par &amp; cek 52 kartu.
+                  </p>
+                  <div className="mt-2.5">
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                      Target Sesi Papan
+                    </label>
+                    <select
+                      value={selectedSessionDayNo}
+                      onChange={(e) =>
+                        setSelectedSessionDayNo(Number(e.target.value))
+                      }
+                      className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-800"
+                    >
+                      {sessions.map((s) => (
+                        <option key={s.dayNo} value={s.dayNo}>
+                          {s.shortLabel} (Target {s.expectedBoards} papan)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <label className="mt-3 block cursor-pointer rounded-xl bg-amber-700 px-3 py-2 text-center text-xs font-bold text-white shadow-xs transition hover:bg-amber-800">
+                  {uploadingPillar === "hands"
+                    ? "Memproses Hand Record..."
+                    : "Upload Hand Record (.pdf / .pbn / .json)"}
+                  <input
+                    type="file"
+                    accept=".pdf,.pbn,.json"
+                    onChange={handleUploadHandRecords}
+                    disabled={uploadingPillar !== ""}
                     className="hidden"
                   />
                 </label>
               </div>
             </div>
 
-            {/* USEBIO XML / HTML / CSV Uploader */}
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
-              <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-                <div>
-                  <h4 className="text-xs font-bold text-slate-800">
-                    Upload USEBIO XML / HTML / CSV (Preview Manual per Ronde)
-                  </h4>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Mendukung <strong className="font-mono">.xml</strong>,{" "}
-                    <strong className="font-mono">.htm/.html</strong>, dan{" "}
-                    <strong className="font-mono">.csv/.txt</strong>.
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <label className="cursor-pointer rounded-xl border border-[#16447a] bg-white px-3.5 py-2 text-xs font-semibold text-[#16447a] transition hover:bg-[#edf4fc]">
-                    Pilih XML / HTML / CSV
-                    <input
-                      type="file"
-                      accept=".xml,.htm,.html,.csv,.tsv,.txt,.xlsx,.xls"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleLoadSampleXml}
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-                  >
-                    Contoh USEBIO XML
-                  </button>
-                </div>
+            {/* Secondary USEBIO XML / HTML / CSV fallback */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-2.5 text-xs">
+              <span className="text-slate-600">
+                Format alternatif per ronde:{" "}
+                <strong className="font-mono">USEBIO XML / HTML / CSV</strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <label className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                  Pilih XML / HTML / CSV
+                  <input
+                    type="file"
+                    accept=".xml,.htm,.html,.csv,.tsv,.txt"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleLoadSampleXml}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  Contoh XML
+                </button>
               </div>
             </div>
           </div>

@@ -43,6 +43,7 @@ export default function BridgeTournamentApp({
   const [selectedPairNo, setSelectedPairNo] = useState<number>(
     initialData.standings[0]?.pair.pair_no ?? 1
   );
+  const [selectedDayNo, setSelectedDayNo] = useState<number>(1);
   const [selectedBoardNo, setSelectedBoardNo] = useState<number>(1);
   const [isAdmin, setIsAdmin] = useState<boolean>(initialIsAdmin);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
@@ -84,6 +85,7 @@ export default function BridgeTournamentApp({
     const loaded = await fetchDashboard(nextEvent);
     if (loaded) {
       setSelectedPairNo(loaded.standings[0]?.pair.pair_no ?? 1);
+      setSelectedDayNo(loaded.boardDeals[0]?.day_no ?? 1);
       setSelectedBoardNo(loaded.boardDeals[0]?.board_no ?? 1);
     }
   };
@@ -102,7 +104,8 @@ export default function BridgeTournamentApp({
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleSelectBoard = (boardNo: number) => {
+  const handleSelectSessionBoard = (dayNo: number, boardNo: number) => {
+    setSelectedDayNo(dayNo);
     setSelectedBoardNo(boardNo);
     setActiveTab("traveller");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -313,15 +316,16 @@ export default function BridgeTournamentApp({
             data={data}
             selectedPairNo={selectedPairNo}
             onSelectPair={setSelectedPairNo}
-            onSelectBoard={handleSelectBoard}
+            onSelectSessionBoard={handleSelectSessionBoard}
             onBackToRanking={() => setActiveTab("ranking")}
           />
         )}
         {activeTab === "traveller" && (
           <CcbaTravellerView
             data={data}
+            selectedDayNo={selectedDayNo}
             selectedBoardNo={selectedBoardNo}
-            onSelectBoard={setSelectedBoardNo}
+            onSelectSessionBoard={handleSelectSessionBoard}
             onSelectPair={handleSelectPair}
           />
         )}

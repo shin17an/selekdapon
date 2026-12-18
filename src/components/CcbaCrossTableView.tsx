@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { getRoundNoForSessionBoard } from "@/lib/sessions";
 import type { EventDashboardData } from "@/lib/types";
 
 interface Props {
@@ -20,16 +21,21 @@ export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
     return rounds.filter((r) => r.rr_number === filterRr);
   }, [rounds, filterRr]);
 
-  // Map (pairId, roundNo) -> opponent pairNo & direction from boardResults
+  // Map (pairId, roundNo) -> opponent pairNo & direction from boardResults (multi-session aware)
   const oppLookup = useMemo(() => {
     const map = new Map<string, { oppNo: number; dir: "NS" | "EW" }>();
     for (const br of boardResults) {
-      const rNo = Math.floor((br.board_no - 1) / event.boards_per_round) + 1;
+      const rNo = getRoundNoForSessionBoard(
+        event.id,
+        br.day_no,
+        br.board_no,
+        event.boards_per_round
+      );
       map.set(`${br.ns_pair_id}:${rNo}`, { oppNo: br.ew_pair_no, dir: "NS" });
       map.set(`${br.ew_pair_id}:${rNo}`, { oppNo: br.ns_pair_no, dir: "EW" });
     }
     return map;
-  }, [boardResults, event.boards_per_round]);
+  }, [boardResults, event.id, event.boards_per_round]);
 
   return (
     <div className="space-y-4">
