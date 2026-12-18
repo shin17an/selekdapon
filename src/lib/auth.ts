@@ -14,7 +14,7 @@ function getSecret(): string {
 }
 
 export function getAdminPin(): string {
-  return (process.env.ADMIN_PIN || "2026").trim();
+  return (process.env.ADMIN_PIN || "pon2k26").trim();
 }
 
 function signToken(payload: string): string {
