@@ -1,14 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   CalendarDays,
-  CheckCircle2,
   ClipboardList,
   Grid3X3,
   Layers,
   RefreshCw,
-  ShieldCheck,
   Trophy,
 } from "lucide-react";
 import CcbaCrossTableView from "./CcbaCrossTableView";
@@ -16,7 +15,6 @@ import CcbaRankingView from "./CcbaRankingView";
 import CcbaScorecardView from "./CcbaScorecardView";
 import CcbaTravellerView from "./CcbaTravellerView";
 import ScheduleView from "./ScheduleView";
-import ScorerPanel from "./ScorerPanel";
 import type { EventDashboardData, EventId } from "@/lib/types";
 
 interface Props {
@@ -29,13 +27,13 @@ type MainTab =
   | "scorecard"
   | "traveller"
   | "crosstable"
-  | "schedule"
-  | "scorer";
+  | "schedule";
 
 export default function BridgeTournamentApp({
   initialData,
   initialIsAdmin,
 }: Props) {
+  const router = useRouter();
   const [eventId, setEventId] = useState<EventId>(initialData.event.id);
   const [data, setData] = useState<EventDashboardData>(initialData);
   const [activeTab, setActiveTab] = useState<MainTab>("ranking");
@@ -44,17 +42,7 @@ export default function BridgeTournamentApp({
   );
   const [selectedDayNo, setSelectedDayNo] = useState<number>(1);
   const [selectedBoardNo, setSelectedBoardNo] = useState<number>(1);
-  const [isAdmin, setIsAdmin] = useState<boolean>(initialIsAdmin);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [jumpRoundId, setJumpRoundId] = useState<number | null>(null);
-  const [toast, setToast] = useState<string>("");
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((curr) => (curr === msg ? "" : curr));
-    }, 4000);
-  }, []);
 
   const fetchDashboard = useCallback(
     async (targetEvent: EventId, silent = false) => {
@@ -79,7 +67,6 @@ export default function BridgeTournamentApp({
   const handleSwitchEvent = async (nextEvent: EventId) => {
     if (nextEvent === eventId) return;
     setEventId(nextEvent);
-    setJumpRoundId(null);
     const loaded = await fetchDashboard(nextEvent);
     if (loaded) {
       setSelectedPairNo(loaded.standings[0]?.pair.pair_no ?? 1);
@@ -89,12 +76,11 @@ export default function BridgeTournamentApp({
   };
 
   useEffect(() => {
-    if (activeTab === "scorer") return;
     const timer = setInterval(() => {
       fetchDashboard(eventId, true);
     }, 15000);
     return () => clearInterval(timer);
-  }, [activeTab, eventId, fetchDashboard]);
+  }, [eventId, fetchDashboard]);
 
   const handleSelectPair = (pairNo: number) => {
     setSelectedPairNo(pairNo);
@@ -109,14 +95,8 @@ export default function BridgeTournamentApp({
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleDataMutated = async (msg: string) => {
-    await fetchDashboard(eventId);
-    showToast(msg);
-  };
-
   const handleJumpToScoreRound = (roundId: number) => {
-    setJumpRoundId(roundId);
-    setActiveTab("scorer");
+    router.push(`/scorer?event=${eventId}&roundId=${roundId}`);
   };
 
   const completedRoundsCount = data.rounds.filter(
@@ -262,11 +242,6 @@ export default function BridgeTournamentApp({
                 },
                 { id: "crosstable", label: "Matriks Ronde", icon: Grid3X3 },
                 { id: "schedule", label: "Jadwal", icon: CalendarDays },
-                {
-                  id: "scorer",
-                  label: isAdmin ? "Scorer (Aktif)" : "Panel Scorer",
-                  icon: ShieldCheck,
-                },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -319,17 +294,8 @@ export default function BridgeTournamentApp({
         {activeTab === "schedule" && (
           <ScheduleView
             data={data}
-            isAdmin={isAdmin}
+            isAdmin={initialIsAdmin}
             onJumpToScoreRound={handleJumpToScoreRound}
-          />
-        )}
-        {activeTab === "scorer" && (
-          <ScorerPanel
-            data={data}
-            isAdmin={isAdmin}
-            initialRoundId={jumpRoundId}
-            onAuthChange={setIsAdmin}
-            onDataMutated={handleDataMutated}
           />
         )}
       </main>
@@ -341,13 +307,6 @@ export default function BridgeTournamentApp({
           {new Date(data.lastUpdated).toLocaleTimeString("id-ID")}
         </span>
       </footer>
-
-      {toast && (
-        <div className="no-print fixed right-4 bottom-4 z-50 flex items-center gap-2 rounded-lg bg-[#0e2d52] px-4 py-3 text-xs font-semibold text-white shadow-xl ring-1 ring-white/20">
-          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-          {toast}
-        </div>
-      )}
     </div>
   );
 }
