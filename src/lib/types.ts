@@ -18,6 +18,7 @@ export interface EventConfig {
   secondary_unit: SecondaryUnit;
   higher_is_better: boolean;
   qualify_count: number;
+  hide_live_boards: boolean;
   updated_at: string;
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { ArrowLeft, ExternalLink, Info } from "lucide-react";
+import { ArrowLeft, ExternalLink, Info, Lock } from "lucide-react";
 import {
   getRoundNoForSessionBoard,
   getSessionForRoundNo,
@@ -149,6 +149,26 @@ export default function CcbaScorecardView({
         pctOverride: res.net_score,
         boards: [],
       });
+    }
+
+    // Also show in-progress rounds cleanly as locked cards
+    for (const rd of rounds) {
+      if (rd.status === "in_progress" && !byRound.has(rd.round_no)) {
+        const sess = getSessionForRoundNo(event.id, rd.round_no);
+        byRound.set(rd.round_no, {
+          roundNo: rd.round_no,
+          dayNo: sess.dayNo,
+          sessionShort: sess.shortLabel,
+          label: rd.label,
+          oppPairNo: null,
+          oppNames: "",
+          dir: null,
+          totalMp: 0,
+          maxMp: event.max_mp_per_round,
+          pctOverride: null,
+          boards: [],
+        });
+      }
     }
 
     return Array.from(byRound.values()).sort((a, b) => a.roundNo - b.roundNo);
@@ -406,15 +426,29 @@ export default function CcbaScorecardView({
                 </div>
 
                 {grp.boards.length === 0 ? (
-                  <div className="flex items-center gap-2 bg-amber-50/40 px-4 py-3 text-xs text-amber-900">
-                    <Info className="h-4 w-4 shrink-0 text-amber-700" />
-                    <span>
-                      Ronde ini baru memiliki skor rekap dari file <strong>Ranks</strong>.
-                      Rincian papan per papan akan otomatis muncul setelah file{" "}
-                      <code>Travellers-*.xlsx</code> &amp; <code>Hand Record</code>{" "}
-                      untuk {grp.sessionShort} diunggah.
-                    </span>
-                  </div>
+                  rounds.find((r) => r.round_no === grp.roundNo)?.status ===
+                  "in_progress" ? (
+                    <div className="flex items-center gap-2 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
+                      <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+                      <span>
+                        <strong>Ronde sedang berlangsung:</strong> Rincian papan,
+                        kontrak, dan Hand Record disembunyikan otomatis demi
+                        fair-play hingga ronde dinyatakan <strong>Selesai</strong>.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 bg-amber-50/40 px-4 py-3 text-xs text-amber-900">
+                      <Info className="h-4 w-4 shrink-0 text-amber-700" />
+                      <span>
+                        Ronde ini baru memiliki skor rekap dari file{" "}
+                        <strong>Ranks</strong>. Rincian papan per papan akan
+                        otomatis muncul setelah file{" "}
+                        <code>Travellers-*.xlsx</code> &amp;{" "}
+                        <code>Hand Record</code> untuk {grp.sessionShort}{" "}
+                        diunggah.
+                      </span>
+                    </div>
+                  )
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-left text-xs">

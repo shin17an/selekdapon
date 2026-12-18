@@ -26,6 +26,7 @@ export async function PATCH(
       higher_is_better?: boolean;
       qualify_count?: number;
       boards_per_round?: number;
+      hide_live_boards?: boolean;
     };
 
     if (body.scoring_unit && !VALID_SCORING.has(body.scoring_unit)) {
@@ -58,6 +59,8 @@ export async function PATCH(
       patch.qualify_count = body.qualify_count;
     if (body.boards_per_round !== undefined)
       patch.boards_per_round = body.boards_per_round;
+    if (body.hide_live_boards !== undefined)
+      patch.hide_live_boards = Boolean(body.hide_live_boards);
 
     const supabase = await getAdminSupabase();
     const { error } = await supabase

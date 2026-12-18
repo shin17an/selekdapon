@@ -1,6 +1,7 @@
 import { isAdminAuthenticated } from "./auth";
 import { computeStandings } from "./bridge";
 import { getAdminSupabase, getPublicSupabase, toNullableNum, toNum } from "./db";
+import { getRoundNoForSessionBoard } from "./sessions";
 import type {
   BoardDealRow,
   BoardResultRow,
@@ -36,6 +37,8 @@ function mapEvent(row: Record<string, unknown>): EventConfig {
     secondary_unit: String(row.secondary_unit ?? "") as SecondaryUnit,
     higher_is_better: Boolean(row.higher_is_better),
     qualify_count: toNum(row.qualify_count, 4),
+    hide_live_boards:
+      row.hide_live_boards === undefined ? true : Boolean(row.hide_live_boards),
     updated_at: String(row.updated_at ?? new Date().toISOString()),
   };
 }
@@ -44,7 +47,10 @@ export async function getEventDashboard(
   rawEventId: string
 ): Promise<EventDashboardData> {
   const eventId: EventId = rawEventId === "putri" ? "putri" : "putra";
-  const supabase = getPublicSupabase();
+  const adminAuthed = await isAdminAuthenticated();
+  // Admin reads via authenticated admin client so Scorer Panel sees pre-uploaded/live deals & travellers;
+  // Public visitors read via anon client where Postgres RLS strictly enforces Fair-Play filtering!
+  const supabase = adminAuthed ? await getAdminSupabase() : getPublicSupabase();
 
   const [
     eventsRes,
@@ -52,7 +58,6 @@ export async function getEventDashboard(
     roundsRes,
     dealsRes,
     boardResultsRes,
-    adminAuthed,
   ] = await Promise.all([
     supabase.from("events").select("*"),
     supabase
@@ -78,7 +83,6 @@ export async function getEventDashboard(
       .order("day_no", { ascending: true })
       .order("board_no", { ascending: true })
       .order("mp_ns", { ascending: false }),
-    isAdminAuthenticated(),
   ]);
 
   if (eventsRes.error) throw new Error(eventsRes.error.message);
@@ -253,6 +257,37 @@ export async function getEventDashboard(
 
   const standings = computeStandings(event, pairs, rounds, scores);
 
+  // Server-side Fair-Play Guard:
+  // For non-admin public viewers, physically strip Hand Records & Board Travellers
+  // belonging to any round that is NOT yet 'completed' (i.e. 'in_progress' or 'scheduled').
+  // This prevents players from peeking at live/upcoming boards even via raw /api/dashboard JSON.
+  let visibleBoardDeals = boardDeals;
+  let visibleBoardResults = boardResults;
+
+  if (event.hide_live_boards && !adminAuthed) {
+    const completedRoundNos = new Set<number>(
+      rounds.filter((r) => r.status === "completed").map((r) => r.round_no)
+    );
+    visibleBoardDeals = boardDeals.filter((d) => {
+      const rNo = getRoundNoForSessionBoard(
+        event.id,
+        d.day_no,
+        d.board_no,
+        event.boards_per_round
+      );
+      return completedRoundNos.has(rNo);
+    });
+    visibleBoardResults = boardResults.filter((br) => {
+      const rNo = getRoundNoForSessionBoard(
+        event.id,
+        br.day_no,
+        br.board_no,
+        event.boards_per_round
+      );
+      return completedRoundNos.has(rNo);
+    });
+  }
+
   return {
     event,
     allEvents,
@@ -260,8 +295,8 @@ export async function getEventDashboard(
     rounds,
     scores,
     standings,
-    boardDeals,
-    boardResults,
+    boardDeals: visibleBoardDeals,
+    boardResults: visibleBoardResults,
     importLogs,
     lastUpdated: new Date().toISOString(),
   };

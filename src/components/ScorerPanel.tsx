@@ -597,6 +597,35 @@ function ScoreImportSection({
     }
   };
 
+  const handleQuickRoundStatus = async (
+    nextStatus: "scheduled" | "in_progress" | "completed"
+  ) => {
+    if (!currentRound) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/rounds/${currentRound.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        setError("Gagal memperbarui status ronde.");
+      } else {
+        const labelMap = {
+          scheduled: "Terjadwal (Papan Terkunci)",
+          in_progress: "Berlangsung / Live (Traveller & Hand Record Disembunyikan)",
+          completed: "Selesai (Traveller & Hand Record Dibuka ke Publik)",
+        };
+        await onDataMutated(
+          `Status ronde ${currentRound.label} → ${labelMap[nextStatus]}`
+        );
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const [miniVpWin, miniVpLose] = wbfContinuousVp(
     Number(miniImp) || 0,
     event.boards_per_round
@@ -678,6 +707,44 @@ function ScoreImportSection({
         {/* Mode 1: 3-Pilar Upload & Sync Hub (Ranks, Travellers, Hand Records) */}
         {mode === "file" && (
           <div className="mt-4 space-y-4">
+            {/* Quick Fair-Play Round Status Control */}
+            {currentRound && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs">
+                <div className="flex items-center gap-2 text-amber-950">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                  <span>
+                    <strong>Fair-Play Ronde {currentRound.label}:</strong>{" "}
+                    Status saat ini{" "}
+                    <span className="rounded bg-white px-1.5 py-0.5 font-mono font-bold text-[#16447a]">
+                      {currentRound.status === "completed"
+                        ? "Selesai (Papan Terbuka)"
+                        : currentRound.status === "in_progress"
+                          ? "Berlangsung (Papan Disembunyikan)"
+                          : "Terjadwal (Papan Terkunci)"}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={saving || currentRound.status === "in_progress"}
+                    onClick={() => handleQuickRoundStatus("in_progress")}
+                    className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-45"
+                  >
+                    Tandai Live (Kunci Papan)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || currentRound.status === "completed"}
+                    onClick={() => handleQuickRoundStatus("completed")}
+                    className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-45"
+                  >
+                    Tandai Selesai (Buka Papan)
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Session Completeness Overview Table */}
             <div className="overflow-hidden rounded-xl border border-[#c9d7e8] bg-white">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#c9d7e8] bg-[#e9f1fb] px-4 py-2">
@@ -1639,6 +1706,7 @@ function EventSettingsSection({
   );
   const [qualifyCount, setQualifyCount] = useState(event.qualify_count);
   const [boardsPerRound, setBoardsPerRound] = useState(event.boards_per_round);
+  const [hideLiveBoards, setHideLiveBoards] = useState(event.hide_live_boards);
   const [saving, setSaving] = useState(false);
 
   const [roundEdits, setRoundEdits] = useState<Record<number, RoundRow>>({});
@@ -1650,6 +1718,7 @@ function EventSettingsSection({
     setSecondaryUnit(event.secondary_unit);
     setQualifyCount(event.qualify_count);
     setBoardsPerRound(event.boards_per_round);
+    setHideLiveBoards(event.hide_live_boards);
     const rm: Record<number, RoundRow> = {};
     for (const r of rounds) rm[r.id] = { ...r };
     setRoundEdits(rm);
@@ -1669,6 +1738,7 @@ function EventSettingsSection({
           secondary_unit: secondaryUnit,
           qualify_count: Number(qualifyCount),
           boards_per_round: Number(boardsPerRound),
+          hide_live_boards: hideLiveBoards,
         }),
       });
       if (res.ok) {
@@ -1693,6 +1763,7 @@ function EventSettingsSection({
           end_time: r.end_time,
           board_start: Number(r.board_start),
           board_end: Number(r.board_end),
+          status: r.status,
         }),
       });
       if (res.ok) {
@@ -1799,10 +1870,31 @@ function EventSettingsSection({
           </div>
         </div>
 
+        <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
+          <input
+            type="checkbox"
+            checked={hideLiveBoards}
+            onChange={(e) => setHideLiveBoards(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded accent-[#16447a]"
+          />
+          <span>
+            <strong>
+              Mode Fair-Play: Sembunyikan Traveller &amp; Hand Record untuk
+              ronde yang sedang berjalan / belum selesai
+            </strong>
+            <span className="mt-0.5 block text-[11px] text-amber-900/80">
+              Ditegakkan langsung di level server &amp; database RLS Supabase.
+              Anda bisa mengunggah Hand Record 1 hari penuh di pagi hari dengan
+              aman; publik baru dapat melihat papan setelah ronde ditandai{" "}
+              <strong>Selesai</strong>.
+            </span>
+          </span>
+        </label>
+
         <button
           type="submit"
           disabled={saving}
-          className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+          className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" />
           Simpan Pengaturan Event
@@ -1826,6 +1918,7 @@ function EventSettingsSection({
                 <th className="px-3 py-2">Selesai</th>
                 <th className="px-3 py-2">Papan Awal</th>
                 <th className="px-3 py-2">Papan Akhir</th>
+                <th className="px-3 py-2">Status</th>
                 <th className="px-3 py-2 text-right">Simpan</th>
               </tr>
             </thead>
@@ -1910,6 +2003,25 @@ function EventSettingsSection({
                         }
                         className="w-16 rounded-lg border border-slate-200 px-2 py-1 font-mono"
                       />
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <select
+                        value={r.status}
+                        onChange={(e) =>
+                          setRoundEdits((p) => ({
+                            ...p,
+                            [orig.id]: {
+                              ...r,
+                              status: e.target.value as RoundRow["status"],
+                            },
+                          }))
+                        }
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold"
+                      >
+                        <option value="scheduled">Jadwal (Kunci)</option>
+                        <option value="in_progress">Live (Kunci)</option>
+                        <option value="completed">Selesai (Buka)</option>
+                      </select>
                     </td>
                     <td className="px-3 py-1.5 text-right">
                       <button

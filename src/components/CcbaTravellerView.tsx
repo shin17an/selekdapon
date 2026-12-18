@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { ChevronLeft, ChevronRight, FileQuestion } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileQuestion, Lock } from "lucide-react";
 import { getSessionByDayNo, getSessionsForEvent } from "@/lib/sessions";
 import type { EventDashboardData } from "@/lib/types";
 import { ContractDisplay, HandDiagramCard } from "./SuitHelpers";
@@ -21,9 +21,13 @@ export default function CcbaTravellerView({
   onSelectSessionBoard,
   onSelectPair,
 }: Props) {
-  const { event, pairs, boardDeals, boardResults } = data;
+  const { event, pairs, rounds, boardDeals, boardResults } = data;
   const sessions = getSessionsForEvent(event.id);
   const activeSession = getSessionByDayNo(event.id, selectedDayNo);
+  const inProgressRounds = useMemo(
+    () => rounds.filter((r) => r.status === "in_progress"),
+    [rounds]
+  );
 
   const pairByNo = useMemo(
     () => new Map(pairs.map((p) => [p.pair_no, p])),
@@ -120,6 +124,28 @@ export default function CcbaTravellerView({
 
   return (
     <div className="space-y-4">
+      {/* Fair-Play Lock Notice */}
+      {event.hide_live_boards && (
+        <div className="no-print flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+          <div>
+            <strong>Mode Fair-Play Aktif:</strong> Hand Record &amp; Traveller
+            hanya ditampilkan untuk ronde yang sudah berstatus{" "}
+            <strong>Selesai</strong>.
+            {inProgressRounds.length > 0 && (
+              <>
+                {" "}
+                Ronde yang sedang berjalan (
+                <strong className="font-mono">
+                  {inProgressRounds.map((r) => r.label).join(", ")}
+                </strong>
+                ) disembunyikan otomatis hingga selesai.
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Multi-Session Selector Bar */}
       <div className="no-print flex flex-wrap items-center gap-1.5 rounded-lg border border-[#c9d7e8] bg-white px-3.5 py-2.5 shadow-2xs">
         <span className="mr-1 text-xs font-bold tracking-wide text-[#16447a] uppercase">
