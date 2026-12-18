@@ -102,20 +102,27 @@ export async function verifyAdminPinAsync(inputPin: string): Promise<boolean> {
     process.env.SUPABASE_ADMIN_EMAIL && process.env.SUPABASE_ADMIN_PASSWORD
   );
 
-  if (hasSupabaseAdminCreds) {
-    const supabase = await getAdminSupabase();
-    const { data, error } = await supabase
-      .from("app_settings")
-      .select("value")
-      .eq("key", PIN_SETTING_KEY)
-      .maybeSingle();
+  if (!hasSupabaseAdminCreds) {
+    if (!getEnvAdminPin()) {
+      throw new Error(
+        "Konfigurasi server belum lengkap: tambahkan SUPABASE_ADMIN_EMAIL, SUPABASE_ADMIN_PASSWORD, dan SESSION_SECRET di Vercel Environment Variables lalu Redeploy."
+      );
+    }
+    return verifyEnvPin(cleaned);
+  }
 
-    if (error) {
-      throw new Error(`Gagal memverifikasi password di database: ${error.message}`);
-    }
-    if (data?.value) {
-      return verifyHashedPin(cleaned, String(data.value));
-    }
+  const supabase = await getAdminSupabase();
+  const { data, error } = await supabase
+    .from("app_settings")
+    .select("value")
+    .eq("key", PIN_SETTING_KEY)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Gagal memverifikasi password di database: ${error.message}`);
+  }
+  if (data?.value) {
+    return verifyHashedPin(cleaned, String(data.value));
   }
 
   return verifyEnvPin(cleaned);
