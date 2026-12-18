@@ -3,7 +3,7 @@ import {
   ADMIN_COOKIE_NAME,
   createAdminSessionToken,
   isAdminAuthenticated,
-  verifyPin,
+  verifyAdminPinAsync,
 } from "@/lib/auth";
 
 export async function GET() {
@@ -15,9 +15,10 @@ export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as { pin?: string };
     const pin = String(body.pin ?? "");
-    if (!verifyPin(pin)) {
+    const valid = await verifyAdminPinAsync(pin);
+    if (!valid) {
       return NextResponse.json(
-        { error: "PIN Scorer salah. Cek kembali PIN Admin." },
+        { error: "Password / PIN Scorer salah." },
         { status: 401 }
       );
     }

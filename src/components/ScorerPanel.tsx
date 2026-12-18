@@ -111,14 +111,14 @@ export default function ScorerPanel({
           Login Panel Scorer / TD
         </h2>
         <p className="mt-1 text-center text-sm text-slate-500">
-          Masukkan PIN Scorer untuk mengimpor hasil dari Jeff Smith / Bridgemate,
-          mengedit daftar pasangan, dan mengatur jadwal.
+          Masukkan Password / PIN Scorer untuk mengimpor hasil dari Jeff Smith /
+          Bridgemate, mengedit daftar pasangan, dan mengatur jadwal.
         </p>
 
         <form onSubmit={handleLogin} className="mt-6 space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-600 uppercase">
-              PIN Admin Scorer
+              Password / PIN Admin Scorer
             </label>
             <div className="relative mt-1.5">
               <KeyRound className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -126,9 +126,9 @@ export default function ScorerPanel({
                 type="password"
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
-                placeholder="Masukkan PIN..."
+                placeholder="Masukkan password admin..."
                 autoFocus
-                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-4 pl-10 font-mono text-sm tracking-widest text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-4 pl-10 font-mono text-sm tracking-widest text-slate-900 outline-none focus:border-[#16447a] focus:ring-2 focus:ring-[#16447a]/20"
               />
             </div>
           </div>
@@ -142,16 +142,11 @@ export default function ScorerPanel({
           <button
             type="submit"
             disabled={authLoading || !pin.trim()}
-            className="w-full rounded-xl bg-emerald-700 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
+            className="w-full rounded-xl bg-[#16447a] py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#103560] disabled:opacity-50"
           >
             {authLoading ? "Memverifikasi..." : "Masuk Panel Scorer"}
           </button>
         </form>
-
-        <p className="mt-4 text-center text-xs text-slate-400">
-          Default PIN awal pada konfigurasi lokal: <code className="font-mono font-semibold text-slate-600">2026</code>{" "}
-          (dapat diubah di <code className="font-mono">ADMIN_PIN</code>).
-        </p>
       </div>
     );
   }
@@ -1380,6 +1375,13 @@ function EventSettingsSection({
   const [boardsPerRound, setBoardsPerRound] = useState(event.boards_per_round);
   const [saving, setSaving] = useState(false);
 
+  // Change Admin Password state
+  const [currentPin, setCurrentPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [pwError, setPwError] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+
   const [roundEdits, setRoundEdits] = useState<Record<number, RoundRow>>({});
 
   useEffect(() => {
@@ -1442,8 +1444,116 @@ function EventSettingsSection({
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError("");
+    if (newPin.trim().length < 4) {
+      setPwError("Password / PIN baru minimal 4 karakter.");
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setPwError("Konfirmasi password baru tidak sama.");
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await fetch("/api/admin/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPin, newPin }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setPwError(json.error || "Gagal mengubah password admin.");
+      } else {
+        setCurrentPin("");
+        setNewPin("");
+        setConfirmPin("");
+        await onDataMutated("Password / PIN Admin berhasil diperbarui!");
+      }
+    } catch {
+      setPwError("Kesalahan jaringan saat menyimpan password.");
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
+      {/* Change Admin Password / PIN */}
+      <form
+        onSubmit={handleChangePassword}
+        className="rounded-2xl border border-[#c9d7e8] bg-white p-5 shadow-xs"
+      >
+        <div className="flex items-center gap-2">
+          <KeyRound className="h-4 w-4 text-[#16447a]" />
+          <h3 className="text-sm font-bold text-slate-900">
+            Ubah Password / PIN Admin Scorer
+          </h3>
+        </div>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Password disimpan terenkripsi (scrypt) di Supabase dan langsung aktif
+          untuk login Panel Scorer tanpa perlu redeploy Vercel.
+        </p>
+
+        <div className="mt-3.5 grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 uppercase">
+              Password / PIN Lama
+            </label>
+            <input
+              type="password"
+              value={currentPin}
+              onChange={(e) => setCurrentPin(e.target.value)}
+              placeholder="Password saat ini"
+              required
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 uppercase">
+              Password / PIN Baru
+            </label>
+            <input
+              type="password"
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value)}
+              placeholder="Minimal 4 karakter"
+              required
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 uppercase">
+              Konfirmasi Password Baru
+            </label>
+            <input
+              type="password"
+              value={confirmPin}
+              onChange={(e) => setConfirmPin(e.target.value)}
+              placeholder="Ulangi password baru"
+              required
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+            />
+          </div>
+        </div>
+
+        {pwError && (
+          <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            {pwError}
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={pwBusy || !currentPin || !newPin || !confirmPin}
+          className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#16447a] px-4 py-2 text-xs font-semibold text-white hover:bg-[#103560] disabled:opacity-50"
+        >
+          <Save className="h-3.5 w-3.5" />
+          {pwBusy ? "Menyimpan..." : "Simpan Password Admin Baru"}
+        </button>
+      </form>
+
       <form
         onSubmit={handleSaveEvent}
         className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
