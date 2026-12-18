@@ -1708,6 +1708,8 @@ function EventSettingsSection({
   const [boardsPerRound, setBoardsPerRound] = useState(event.boards_per_round);
   const [hideLiveBoards, setHideLiveBoards] = useState(event.hide_live_boards);
   const [saving, setSaving] = useState(false);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState("");
 
   const [roundEdits, setRoundEdits] = useState<Record<number, RoundRow>>({});
 
@@ -1722,7 +1724,29 @@ function EventSettingsSection({
     const rm: Record<number, RoundRow> = {};
     for (const r of rounds) rm[r.id] = { ...r };
     setRoundEdits(rm);
+    setScheduleError("");
   }, [event, rounds]);
+
+  const dirtyRoundIds = useMemo(() => {
+    const ids: number[] = [];
+    for (const orig of rounds) {
+      const r = roundEdits[orig.id];
+      if (!r) continue;
+      if (
+        r.day_name !== orig.day_name ||
+        r.start_time !== orig.start_time ||
+        r.end_time !== orig.end_time ||
+        Number(r.board_start) !== Number(orig.board_start) ||
+        Number(r.board_end) !== Number(orig.board_end) ||
+        r.status !== orig.status
+      ) {
+        ids.push(orig.id);
+      }
+    }
+    return ids;
+  }, [rounds, roundEdits]);
+
+  const dirtySet = useMemo(() => new Set(dirtyRoundIds), [dirtyRoundIds]);
 
   const handleSaveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1752,7 +1776,8 @@ function EventSettingsSection({
   const handleSaveRoundRow = async (id: number) => {
     const r = roundEdits[id];
     if (!r) return;
-    setSaving(true);
+    setSavingSchedule(true);
+    setScheduleError("");
     try {
       const res = await fetch(`/api/rounds/${id}`, {
         method: "PATCH",
@@ -1766,12 +1791,72 @@ function EventSettingsSection({
           status: r.status,
         }),
       });
-      if (res.ok) {
-        await onDataMutated(`Jadwal ronde ${r.label} diperbarui.`);
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setScheduleError(json.error ?? `Gagal menyimpan ronde ${r.label}.`);
+        return;
       }
+      await onDataMutated(`Jadwal ronde ${r.label} berhasil disimpan.`);
+    } catch {
+      setScheduleError(`Gagal menghubungi server saat menyimpan ronde ${r.label}.`);
     } finally {
-      setSaving(false);
+      setSavingSchedule(false);
     }
+  };
+
+  const handleSaveAllDirtyRounds = async () => {
+    if (dirtyRoundIds.length === 0) return;
+    setSavingSchedule(true);
+    setScheduleError("");
+    try {
+      const results = await Promise.all(
+        dirtyRoundIds.map(async (id) => {
+          const r = roundEdits[id];
+          if (!r) return { ok: true, label: String(id) };
+          const res = await fetch(`/api/rounds/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              day_name: r.day_name,
+              start_time: r.start_time,
+              end_time: r.end_time,
+              board_start: Number(r.board_start),
+              board_end: Number(r.board_end),
+              status: r.status,
+            }),
+          });
+          const json = (await res.json()) as { error?: string };
+          return {
+            ok: res.ok,
+            label: r.label,
+            error: json.error,
+          };
+        })
+      );
+      const failed = results.filter((x) => !x.ok);
+      if (failed.length > 0) {
+        setScheduleError(
+          `Sebagian gagal disimpan (${failed.map((f) => f.label).join(", ")}): ${failed[0].error ?? "Error"}`
+        );
+      }
+      const okCount = results.length - failed.length;
+      if (okCount > 0) {
+        await onDataMutated(
+          `${okCount} perubahan jadwal ronde berhasil disimpan.`
+        );
+      }
+    } catch {
+      setScheduleError("Gagal menghubungi server saat menyimpan perubahan jadwal.");
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const handleResetScheduleEdits = () => {
+    const rm: Record<number, RoundRow> = {};
+    for (const r of rounds) rm[r.id] = { ...r };
+    setRoundEdits(rm);
+    setScheduleError("");
   };
 
   return (
@@ -1903,14 +1988,58 @@ function EventSettingsSection({
 
       {/* Schedule Editor */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-        <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
-          <h3 className="text-sm font-bold text-slate-900">
-            Edit Rundown Jadwal &amp; Nomor Papan ({rounds.length} Ronde)
-          </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Edit Rundown Jadwal &amp; Nomor Papan ({rounds.length} Ronde)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Ubah hari, jam, papan, atau status lalu klik{" "}
+              <strong>Simpan Perubahan Jadwal</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {dirtyRoundIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleResetScheduleEdits}
+                disabled={savingSchedule}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleSaveAllDirtyRounds}
+              disabled={savingSchedule || dirtyRoundIds.length === 0}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                dirtyRoundIds.length > 0
+                  ? "bg-emerald-700 shadow-xs hover:bg-emerald-800"
+                  : "bg-slate-400"
+              }`}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingSchedule
+                ? "Menyimpan..."
+                : dirtyRoundIds.length > 0
+                  ? `Simpan Perubahan Jadwal (${dirtyRoundIds.length})`
+                  : "Simpan Perubahan Jadwal"}
+            </button>
+          </div>
         </div>
-        <div className="max-h-96 overflow-y-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-slate-50 text-slate-500 uppercase">
+
+        {scheduleError && (
+          <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800 sm:px-5">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{scheduleError}</span>
+          </div>
+        )}
+
+        <div className="max-h-[30rem] overflow-x-auto overflow-y-auto">
+          <table className="w-full min-w-[760px] text-left text-xs">
+            <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500 uppercase shadow-2xs">
               <tr>
                 <th className="px-3 py-2">Ronde</th>
                 <th className="px-3 py-2">Hari</th>
@@ -1925,10 +2054,17 @@ function EventSettingsSection({
             <tbody className="divide-y divide-slate-100">
               {rounds.map((orig) => {
                 const r = roundEdits[orig.id] ?? orig;
+                const isDirty = dirtySet.has(orig.id);
                 return (
-                  <tr key={orig.id}>
-                    <td className="px-3 py-1.5 font-mono font-bold text-slate-800">
+                  <tr
+                    key={orig.id}
+                    className={isDirty ? "bg-amber-50/60" : undefined}
+                  >
+                    <td className="whitespace-nowrap px-3 py-1.5 font-mono font-bold text-slate-800">
                       #{r.round_no} {r.label}
+                      {isDirty && (
+                        <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />
+                      )}
                     </td>
                     <td className="px-3 py-1.5">
                       <select
@@ -1939,7 +2075,7 @@ function EventSettingsSection({
                             [orig.id]: { ...r, day_name: e.target.value },
                           }))
                         }
-                        className="rounded-lg border border-slate-200 px-2 py-1"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1"
                       >
                         <option value="Jumat">Jumat</option>
                         <option value="Sabtu">Sabtu</option>
@@ -1956,7 +2092,7 @@ function EventSettingsSection({
                             [orig.id]: { ...r, start_time: e.target.value },
                           }))
                         }
-                        className="w-20 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                        className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono"
                       />
                     </td>
                     <td className="px-3 py-1.5">
@@ -1969,7 +2105,7 @@ function EventSettingsSection({
                             [orig.id]: { ...r, end_time: e.target.value },
                           }))
                         }
-                        className="w-20 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                        className="w-20 rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono"
                       />
                     </td>
                     <td className="px-3 py-1.5">
@@ -1985,7 +2121,7 @@ function EventSettingsSection({
                             },
                           }))
                         }
-                        className="w-16 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                        className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono"
                       />
                     </td>
                     <td className="px-3 py-1.5">
@@ -2001,7 +2137,7 @@ function EventSettingsSection({
                             },
                           }))
                         }
-                        className="w-16 rounded-lg border border-slate-200 px-2 py-1 font-mono"
+                        className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono"
                       />
                     </td>
                     <td className="px-3 py-1.5">
@@ -2023,14 +2159,19 @@ function EventSettingsSection({
                         <option value="completed">Selesai (Buka)</option>
                       </select>
                     </td>
-                    <td className="px-3 py-1.5 text-right">
+                    <td className="whitespace-nowrap px-3 py-1.5 text-right">
                       <button
                         type="button"
                         onClick={() => handleSaveRoundRow(orig.id)}
-                        disabled={saving}
-                        className="rounded-lg bg-slate-800 px-2.5 py-1 text-white hover:bg-emerald-700"
+                        disabled={savingSchedule}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-white transition disabled:opacity-50 ${
+                          isDirty
+                            ? "bg-emerald-700 hover:bg-emerald-800"
+                            : "bg-slate-700 hover:bg-emerald-700"
+                        }`}
                       >
                         <Save className="h-3.5 w-3.5" />
+                        Simpan
                       </button>
                     </td>
                   </tr>
@@ -2038,6 +2179,38 @@ function EventSettingsSection({
               })}
             </tbody>
           </table>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5 sm:px-5">
+          <span className="text-[11px] text-slate-600">
+            {dirtyRoundIds.length > 0 ? (
+              <>
+                <strong className="text-amber-700">
+                  {dirtyRoundIds.length} ronde
+                </strong>{" "}
+                memiliki perubahan belum disimpan.
+              </>
+            ) : (
+              "Semua jadwal sudah tersimpan. Geser tabel ke kanan jika di layar kecil."
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={handleSaveAllDirtyRounds}
+            disabled={savingSchedule || dirtyRoundIds.length === 0}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-50 ${
+              dirtyRoundIds.length > 0
+                ? "bg-emerald-700 hover:bg-emerald-800"
+                : "bg-slate-400"
+            }`}
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingSchedule
+              ? "Menyimpan..."
+              : dirtyRoundIds.length > 0
+                ? `Simpan Semua Perubahan Jadwal (${dirtyRoundIds.length})`
+                : "Simpan Semua Perubahan Jadwal"}
+          </button>
         </div>
       </div>
     </div>
