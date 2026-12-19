@@ -9,9 +9,11 @@ import {
   FileSpreadsheet,
   FileUp,
   KeyRound,
+  Layers,
   Lock,
   LogOut,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Settings,
@@ -29,7 +31,8 @@ import {
   generateSampleUsebioXml,
   parseJeffSmithContent,
 } from "@/lib/jeffsmith-parser";
-import { getSessionsForEvent } from "@/lib/sessions";
+import { getSessionForRoundNo, getSessionsForEvent } from "@/lib/sessions";
+import CcbaTravellerView from "./CcbaTravellerView";
 import type {
   EventDashboardData,
   JeffSmithParseResult,
@@ -47,7 +50,13 @@ interface Props {
   onDataMutated: (toastMessage: string) => Promise<void>;
 }
 
-type AdminTab = "scores" | "pairs" | "settings" | "password" | "calculator";
+type AdminTab =
+  | "scores"
+  | "live_traveller"
+  | "pairs"
+  | "settings"
+  | "password"
+  | "calculator";
 type ScoreInputMode = "file" | "paste" | "manual";
 
 interface EditableScoreRow {
@@ -164,6 +173,11 @@ export default function ScorerPanel({
                 label: "Input & Import Jeff Smith",
                 icon: FileUp,
               },
+              {
+                id: "live_traveller",
+                label: "Monitor Traveller Live",
+                icon: Layers,
+              },
               { id: "pairs", label: "Kelola Pasangan", icon: Users },
               {
                 id: "settings",
@@ -215,6 +229,12 @@ export default function ScorerPanel({
           data={data}
           initialRoundId={initialRoundId}
           onDataMutated={onDataMutated}
+        />
+      )}
+      {tab === "live_traveller" && (
+        <AdminLiveTravellerSection
+          data={data}
+          onRefresh={() => onDataMutated("Data Traveller live diperbarui.")}
         />
       )}
       {tab === "pairs" && (
@@ -2787,6 +2807,213 @@ function BridgeCalculatorSection({ defaultBoards }: { defaultBoards: number }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 5. ADMIN LIVE TRAVELLER & HAND RECORD MONITOR (INCLUDES IN-PROGRESS BOARDS)
+ * ========================================================================== */
+function AdminLiveTravellerSection({
+  data,
+  onRefresh,
+}: {
+  data: EventDashboardData;
+  onRefresh: () => Promise<void>;
+}) {
+  const { event, pairs, rounds, boardResults } = data;
+  const activeTables = Math.max(
+    1,
+    Math.floor(pairs.filter((p) => p.is_active).length / 2)
+  );
+  const expectedPerRound = activeTables * event.boards_per_round;
+
+  const liveRounds = useMemo(
+    () => rounds.filter((r) => r.status === "in_progress"),
+    [rounds]
+  );
+
+  // Default to the active live round's session & first board (or latest completed session)
+  const initialFocus = useMemo(() => {
+    const focusRound =
+      liveRounds[liveRounds.length - 1] ??
+      rounds.filter((r) => r.status === "completed").slice(-1)[0] ??
+      rounds[0];
+    if (!focusRound) return { dayNo: 1, boardNo: 1 };
+    const sess = getSessionForRoundNo(event.id, focusRound.round_no);
+    const liveBoard = boardResults
+      .filter(
+        (br) =>
+          br.day_no === sess.dayNo &&
+          br.board_no >= focusRound.board_start &&
+          br.board_no <= focusRound.board_end
+      )
+      .sort((a, b) => b.board_no - a.board_no)[0];
+    return {
+      dayNo: sess.dayNo,
+      boardNo: liveBoard?.board_no ?? focusRound.board_start,
+    };
+  }, [event.id, liveRounds, rounds, boardResults]);
+
+  const [selectedDayNo, setSelectedDayNo] = useState<number>(initialFocus.dayNo);
+  const [selectedBoardNo, setSelectedBoardNo] = useState<number>(
+    initialFocus.boardNo
+  );
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+
+  // Reset focus cleanly when switching between Putra and Putri
+  useEffect(() => {
+    setSelectedDayNo(initialFocus.dayNo);
+    setSelectedBoardNo(initialFocus.boardNo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [event.id]);
+
+  // Optional 10-second live refresh inside this monitoring tab only
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const id = setInterval(() => {
+      onRefresh().catch(() => {});
+    }, 10000);
+    return () => clearInterval(id);
+  }, [autoRefresh, onRefresh]);
+
+  const handleManualRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const liveProgressByRound = useMemo(() => {
+    return liveRounds.map((rd) => {
+      const sess = getSessionForRoundNo(event.id, rd.round_no);
+      const rows = boardResults.filter(
+        (br) =>
+          br.day_no === sess.dayNo &&
+          br.board_no >= rd.board_start &&
+          br.board_no <= rd.board_end
+      );
+      const byBoard = new Map<number, number>();
+      for (let b = rd.board_start; b <= rd.board_end; b++) byBoard.set(b, 0);
+      for (const r of rows) {
+        byBoard.set(r.board_no, (byBoard.get(r.board_no) ?? 0) + 1);
+      }
+      return {
+        round: rd,
+        dayNo: sess.dayNo,
+        entered: rows.length,
+        expected: expectedPerRound,
+        boards: Array.from(byBoard.entries()),
+      };
+    });
+  }, [liveRounds, boardResults, event.id, expectedPerRound]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-bold text-indigo-950">
+            <Lock className="h-3.5 w-3.5 text-indigo-700" />
+            <span>
+              Tampilan Khusus Admin / TD — Menampilkan Semua Traveller &amp; Hand
+              Record Live
+            </span>
+          </div>
+          <p className="mt-0.5 text-[11px] text-indigo-900/80">
+            Papan dari ronde yang masih berjalan tetap{" "}
+            <strong>tersembunyi di web publik</strong> sampai ronde selesai, tetapi
+            Anda dapat memantau seluruh inputan meja secara real-time di sini.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-900">
+            <input
+              type="checkbox"
+              checked={autoRefresh}
+              onChange={(e) => setAutoRefresh(e.target.checked)}
+              className="h-3.5 w-3.5 accent-indigo-700"
+            />
+            Auto-refresh 10 dtk
+          </label>
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+            />
+            Refresh Live
+          </button>
+        </div>
+      </div>
+
+      {liveProgressByRound.length > 0 && (
+        <div className="space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+          {liveProgressByRound.map((item) => (
+            <div key={item.round.id} className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 font-bold text-emerald-950">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                  <span>
+                    Ronde Berjalan: {item.round.label} (Papan{" "}
+                    {item.round.board_start}–{item.round.board_end})
+                  </span>
+                </div>
+                <span className="rounded-full bg-emerald-700 px-2.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                  {item.entered} / {item.expected} hasil meja masuk
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {item.boards.map(([bNo, cnt]) => {
+                  const full = cnt >= activeTables;
+                  const active =
+                    selectedDayNo === item.dayNo && selectedBoardNo === bNo;
+                  return (
+                    <button
+                      key={bNo}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDayNo(item.dayNo);
+                        setSelectedBoardNo(bNo);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs font-bold transition ${
+                        active
+                          ? "border-[#16447a] bg-[#16447a] text-white"
+                          : full
+                            ? "border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100"
+                            : cnt > 0
+                              ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                              : "border-slate-200 bg-white/80 text-slate-400 hover:bg-white"
+                      }`}
+                    >
+                      <span>B{bNo}</span>
+                      <span className="text-[10px] opacity-80">
+                        {cnt}/{activeTables}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <CcbaTravellerView
+        data={data}
+        selectedDayNo={selectedDayNo}
+        selectedBoardNo={selectedBoardNo}
+        onSelectSessionBoard={(dayNo, boardNo) => {
+          setSelectedDayNo(dayNo);
+          setSelectedBoardNo(boardNo);
+        }}
+        onSelectPair={() => {}}
+      />
     </div>
   );
 }
