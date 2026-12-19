@@ -72,22 +72,28 @@ function normalizeLeadCard(lead: unknown): string {
 
 function parseAdjustedPct(text: string): { nsPct: number; ewPct: number } | null {
   const t = text.trim().toUpperCase().replace(/\s+/g, "");
+  if (!t) return null;
   if (t === "A+" || t === "AVE+" || t === "AVG+") return { nsPct: 60, ewPct: 40 };
   if (t === "A=" || t === "AVE=" || t === "AVG=" || t === "AVE") {
     return { nsPct: 50, ewPct: 50 };
   }
   if (t === "A-" || t === "AVE-" || t === "AVG-") return { nsPct: 40, ewPct: 60 };
-  // Split artificial scores like "60/40", "60-40", "A+/A-", "A+/A="
-  const mPct = t.match(/^(\d{1,3})[/-](\d{1,3})$/);
+  // Split artificial scores like "60/40", "60%/40%", "60-40", "A+/A-", "AVE+/AVE="
+  const mPct = t.match(/^(\d{1,3})%?[/-](\d{1,3})%?$/);
   if (mPct) {
     const a = Number(mPct[1]);
     const b = Number(mPct[2]);
     if (a <= 100 && b <= 100) return { nsPct: a, ewPct: b };
   }
-  const mAvg = t.match(/^(A[+=-])[/-](A[+=-])$/);
+  const mSinglePct = t.match(/^(\d{1,3})%$/);
+  if (mSinglePct) {
+    const a = Number(mSinglePct[1]);
+    if (a <= 100) return { nsPct: a, ewPct: 100 - a };
+  }
+  const mAvg = t.match(/^(?:AVE|AVG|A)([+=-])[/-](?:AVE|AVG|A)([+=-])$/);
   if (mAvg) {
     const toPct = (code: string) =>
-      code === "A+" ? 60 : code === "A-" ? 40 : 50;
+      code === "+" ? 60 : code === "-" ? 40 : 50;
     return { nsPct: toPct(mAvg[1]), ewPct: toPct(mAvg[2]) };
   }
   return null;

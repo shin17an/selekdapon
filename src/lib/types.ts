@@ -59,6 +59,7 @@ export interface RoundScoreRow {
   pair_id: number;
   score: number;
   secondary_score: number | null;
+  boards_played: number | null;
   adjustment: number;
   rank_in_round: number | null;
   note: string;
@@ -140,6 +141,7 @@ export interface PairRoundResult {
   rr_number: number;
   score: number;
   secondary_score: number | null;
+  boards_played: number | null;
   adjustment: number;
   net_score: number;
   rank_in_round: number | null;

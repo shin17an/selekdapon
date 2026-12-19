@@ -210,11 +210,39 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 2. Update Round statuses & finalize round_scores for completed rounds
+    // 2. Load existing round_scores for this session so we preserve manual TD adjustments
+    //    and remove stale live scores if boards were erased in Bridgemate.
+    const sessionRoundIds: number[] = [];
+    for (let rNo = session.roundStart; rNo <= session.roundEnd; rNo++) {
+      const ro = roundByNo.get(rNo);
+      if (ro) sessionRoundIds.push(ro.id);
+    }
+
+    const existingAdjByKey = new Map<string, number>();
+    const existingRsByRound = new Map<number, { id: number; pair_id: number }[]>();
+    if (sessionRoundIds.length > 0) {
+      const exRsRes = await supabase
+        .from("round_scores")
+        .select("id, round_id, pair_id, adjustment")
+        .in("round_id", sessionRoundIds);
+      if (!exRsRes.error && exRsRes.data) {
+        for (const row of exRsRes.data) {
+          const rid = toNum(row.round_id);
+          const pid = toNum(row.pair_id);
+          existingAdjByKey.set(`${rid}:${pid}`, toNum(row.adjustment, 0));
+          const list = existingRsByRound.get(rid) ?? [];
+          list.push({ id: toNum(row.id), pair_id: pid });
+          existingRsByRound.set(rid, list);
+        }
+      }
+    }
+
+    // 3. Update Round statuses & upsert live per-board round_scores (both completed & in_progress!)
     const completedRoundLabels: string[] = [];
     const inProgressRoundLabels: string[] = [];
     const rsRowsAll: Record<string, unknown>[] = [];
     const seenSessionRoundNos = new Set<number>();
+    const staleRsIds: number[] = [];
 
     for (const summary of parsed.roundSummaries) {
       const overallRoundNo = roundOffset + summary.localRound;
@@ -222,23 +250,39 @@ export async function POST(request: NextRequest) {
       if (!roundObj) continue;
       seenSessionRoundNos.add(overallRoundNo);
 
-      if (summary.isComplete) {
-        completedRoundLabels.push(roundObj.label);
+      const activePairIdsInRound = new Set<number>();
 
+      if (summary.receivedCount > 0) {
         for (const ps of summary.pairScores) {
           const pairId = pairIdByNo.get(ps.pairNo);
           if (!pairId) continue;
+          activePairIdsInRound.add(pairId);
+          const prevAdj = existingAdjByKey.get(`${roundObj.id}:${pairId}`) ?? 0;
           rsRowsAll.push({
             round_id: roundObj.id,
             pair_id: pairId,
             score: ps.pctScore,
             secondary_score: ps.totalMp,
-            adjustment: 0,
+            boards_played: ps.boardsPlayed,
+            adjustment: prevAdj,
             rank_in_round: ps.rankInRound,
-            note: "",
+            note: summary.isComplete
+              ? ""
+              : `LIVE (${ps.boardsPlayed}/${boardsPerRound} bd)`,
             updated_at: nowIso,
           });
         }
+
+        // Remove any stale pair score rows in this round whose boards were erased in Bridgemate
+        for (const ex of existingRsByRound.get(roundObj.id) ?? []) {
+          if (!activePairIdsInRound.has(ex.pair_id)) {
+            staleRsIds.push(ex.id);
+          }
+        }
+      }
+
+      if (summary.isComplete) {
+        completedRoundLabels.push(roundObj.label);
 
         if (autoComplete || roundObj.status === "completed") {
           const upd = await supabase
@@ -255,7 +299,7 @@ export async function POST(request: NextRequest) {
         inProgressRoundLabels.push(
           `${roundObj.label} (${summary.receivedCount}/${summary.expectedCount})`
         );
-        // Only promote scheduled -> in_progress (never downgrade an already completed round)
+        // Promote scheduled -> in_progress (keeps Fair-Play lock active on Travellers & Hand Records)
         if (roundObj.status === "scheduled") {
           const upd = await supabase
             .from("rounds")
@@ -266,20 +310,37 @@ export async function POST(request: NextRequest) {
             })
             .eq("id", roundObj.id);
           if (upd.error) throw new Error(upd.error.message);
+        } else if (roundObj.status === "in_progress") {
+          await supabase
+            .from("rounds")
+            .update({ imported_at: nowIso })
+            .eq("id", roundObj.id);
         }
       }
     }
 
-    // If an in_progress round in this session had all its entries erased in Bridgemate, revert to scheduled
+    // If an in_progress round in this session had all its entries erased in Bridgemate,
+    // revert it to scheduled and clear its temporary live round_scores.
     for (let rNo = session.roundStart; rNo <= session.roundEnd; rNo++) {
       if (seenSessionRoundNos.has(rNo)) continue;
       const roundObj = roundByNo.get(rNo);
       if (roundObj && roundObj.status === "in_progress") {
+        for (const ex of existingRsByRound.get(roundObj.id) ?? []) {
+          staleRsIds.push(ex.id);
+        }
         await supabase
           .from("rounds")
           .update({ status: "scheduled", imported_at: nowIso })
           .eq("id", roundObj.id);
       }
+    }
+
+    if (staleRsIds.length > 0) {
+      const delRs = await supabase
+        .from("round_scores")
+        .delete()
+        .in("id", staleRsIds);
+      if (delRs.error) throw new Error(delRs.error.message);
     }
 
     if (rsRowsAll.length > 0) {

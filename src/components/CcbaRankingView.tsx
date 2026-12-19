@@ -23,9 +23,24 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
   const [search, setSearch] = useState("");
   const [cellDisplay, setCellDisplay] = useState<"mp" | "pct">("mp");
 
+  const scoredRoundIds = useMemo(
+    () => new Set(scores.map((s) => s.round_id)),
+    [scores]
+  );
+
   const completedRounds = useMemo(
-    () => rounds.filter((r) => r.status === "completed"),
-    [rounds]
+    () =>
+      rounds.filter(
+        (r) =>
+          r.status === "completed" ||
+          (r.status === "in_progress" && scoredRoundIds.has(r.id))
+      ),
+    [rounds, scoredRoundIds]
+  );
+
+  const liveRounds = useMemo(
+    () => completedRounds.filter((r) => r.status === "in_progress"),
+    [completedRounds]
   );
 
   // Recompute standings dynamically when user clicks any historical round pill (R1..R7)
@@ -50,10 +65,15 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
   }, [activeStandings, search]);
 
   const isMpMode = event.scoring_unit === "MP%";
-  const maxRoundCount = completedRounds.length;
+  const latestRoundNo =
+    completedRounds.length > 0
+      ? completedRounds[completedRounds.length - 1].round_no
+      : 0;
   const activeLabel =
     asOfRoundNo === null
-      ? `Kumulatif Akhir (${maxRoundCount} Ronde)`
+      ? liveRounds.length > 0
+        ? `Klasemen Live (Ronde ${liveRounds.map((r) => r.label).join(", ")} Berjalan)`
+        : `Kumulatif Akhir (${completedRounds.length} Ronde)`
       : `Kumulatif s/d Ronde ${asOfRoundNo} (${
           rounds.find((r) => r.round_no === asOfRoundNo)?.label ?? ""
         })`;
@@ -110,22 +130,30 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
                 : "bg-[#edf3fa] text-[#16447a] hover:bg-[#dce8f7]"
             }`}
           >
-            Terbaru (R{maxRoundCount})
+            Terbaru (R{latestRoundNo})
           </button>
-          {completedRounds.map((rd) => (
-            <button
-              key={rd.id}
-              onClick={() => setAsOfRoundNo(rd.round_no)}
-              className={`rounded px-2 py-1 font-mono text-xs font-semibold transition ${
-                asOfRoundNo === rd.round_no
-                  ? "bg-[#16447a] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-[#dce8f7] hover:text-[#16447a]"
-              }`}
-              title={`${rd.label} (${rd.day_name} ${rd.start_time} • Papan ${rd.board_start}-${rd.board_end})`}
-            >
-              R{rd.round_no}
-            </button>
-          ))}
+          {completedRounds.map((rd) => {
+            const isLive = rd.status === "in_progress";
+            return (
+              <button
+                key={rd.id}
+                onClick={() => setAsOfRoundNo(rd.round_no)}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-xs font-semibold transition ${
+                  asOfRoundNo === rd.round_no
+                    ? "bg-[#16447a] text-white"
+                    : isLive
+                      ? "border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      : "bg-slate-100 text-slate-700 hover:bg-[#dce8f7] hover:text-[#16447a]"
+                }`}
+                title={`${rd.label}${isLive ? " (LIVE berjalan)" : ""} (${rd.day_name} ${rd.start_time} • Papan ${rd.board_start}-${rd.board_end})`}
+              >
+                {isLive && (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                )}
+                R{rd.round_no}
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -179,7 +207,7 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
             </h2>
             <p className="text-[11px] text-slate-600">
               {pairs.filter((p) => p.is_active).length} Pasangan •{" "}
-              {visibleCompletedRounds.length * event.boards_per_round} Papan
+              {Math.max(0, ...activeStandings.map((s) => s.boardsPlayed))} Papan
               Dimainkan • Neuberg Top {event.neuberg_top} ({event.max_mp_per_round}{" "}
               MP/Ronde) • Klik pasangan untuk membuka Personal Scorecard
             </p>
@@ -205,16 +233,26 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
                 <th className="w-12 px-2 py-2.5 text-center">Pair</th>
                 <th className="min-w-44 px-3 py-2.5 sm:min-w-60">Players (Pasangan)</th>
                 <th className="w-12 px-2 py-2.5 text-center">Bds</th>
-                {visibleCompletedRounds.map((rd) => (
-                  <th
-                    key={rd.id}
-                    onClick={() => setAsOfRoundNo(rd.round_no)}
-                    className="hidden cursor-pointer px-2 py-2.5 text-center font-mono hover:bg-[#1e5694] md:table-cell"
-                    title={`Klik untuk lihat ranking s/d ${rd.label} (Papan ${rd.board_start}-${rd.board_end})`}
-                  >
-                    R{rd.round_no}
-                  </th>
-                ))}
+                {visibleCompletedRounds.map((rd) => {
+                  const isLive = rd.status === "in_progress";
+                  return (
+                    <th
+                      key={rd.id}
+                      onClick={() => setAsOfRoundNo(rd.round_no)}
+                      className={`hidden cursor-pointer px-2 py-2.5 text-center font-mono hover:bg-[#1e5694] md:table-cell ${
+                        isLive ? "bg-emerald-800/80 text-emerald-100" : ""
+                      }`}
+                      title={`Klik untuk lihat ranking s/d ${rd.label}${isLive ? " (LIVE berjalan)" : ""} (Papan ${rd.board_start}-${rd.board_end})`}
+                    >
+                      <span className="inline-flex items-center justify-center gap-1">
+                        {isLive && (
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                        )}
+                        R{rd.round_no}
+                      </span>
+                    </th>
+                  );
+                })}
                 {isMpMode && (
                   <>
                     <th className="w-16 px-2.5 py-2.5 text-right">Total</th>
@@ -318,6 +356,12 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
                       const res = row.roundMap[rd.round_no];
                       const mp = res?.secondary_score;
                       const pct = res?.net_score;
+                      const bPlayed = res?.boards_played;
+                      const isLiveCell =
+                        rd.status === "in_progress" &&
+                        bPlayed !== null &&
+                        bPlayed !== undefined &&
+                        bPlayed < event.boards_per_round;
                       const val =
                         cellDisplay === "mp" && mp !== null && mp !== undefined
                           ? mp
@@ -328,6 +372,8 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
                         <td
                           key={rd.id}
                           className={`hidden px-2 py-2.5 text-center font-mono tabular-nums md:table-cell ${
+                            rd.status === "in_progress" ? "bg-emerald-50/40" : ""
+                          } ${
                             good
                               ? "font-bold text-emerald-700"
                               : poor
@@ -336,17 +382,32 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
                           }`}
                           title={
                             res
-                              ? `${rd.label}: ${mp?.toFixed(1) ?? "-"} MP (${pct?.toFixed(2)}%)`
+                              ? `${rd.label}: ${mp?.toFixed(1) ?? "-"} MP (${pct?.toFixed(2)}%)${
+                                  isLiveCell
+                                    ? ` • ${bPlayed}/${event.boards_per_round} papan live`
+                                    : ""
+                                }`
                               : ""
                           }
                         >
-                          {val !== undefined
-                            ? cellDisplay === "mp"
-                              ? Number.isInteger(val)
-                                ? val
-                                : val.toFixed(1)
-                              : `${val.toFixed(1)}%`
-                            : "—"}
+                          {val !== undefined ? (
+                            <div className="leading-tight">
+                              <div>
+                                {cellDisplay === "mp"
+                                  ? Number.isInteger(val)
+                                    ? val
+                                    : val.toFixed(1)
+                                  : `${val.toFixed(1)}%`}
+                              </div>
+                              {isLiveCell && (
+                                <div className="text-[9px] font-semibold text-emerald-700">
+                                  {bPlayed}/{event.boards_per_round} bd
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            "—"
+                          )}
                         </td>
                       );
                     })}

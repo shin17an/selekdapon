@@ -271,6 +271,7 @@ export function computeStandings(
       rr_number: rd.rr_number,
       score: sc.score,
       secondary_score: sc.secondary_score,
+      boards_played: sc.boards_played ?? null,
       adjustment: sc.adjustment,
       net_score: roundHalfUp(sc.score + sc.adjustment, 2),
       rank_in_round: sc.rank_in_round,
@@ -319,8 +320,17 @@ export function computeStandings(
         }
 
         const roundsPlayed = pairResults.length;
-        const boardsPlayed = roundsPlayed * event.boards_per_round;
-        const maxMp = roundHalfUp(roundsPlayed * maxMpPerRound, 2);
+        const bpr = event.boards_per_round || 6;
+        const topPerBoard =
+          event.neuberg_top || (bpr > 0 ? maxMpPerRound / bpr : 10);
+        let boardsPlayed = 0;
+        for (const res of pairResults) {
+          boardsPlayed +=
+            res.boards_played !== null && res.boards_played > 0
+              ? res.boards_played
+              : bpr;
+        }
+        const maxMp = roundHalfUp(boardsPlayed * topPerBoard, 2);
 
         let totalScore = 0;
         let averageScore = 0;
