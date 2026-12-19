@@ -84,15 +84,19 @@ export default function BridgeTournamentApp({
 
   const handleSelectPair = (pairNo: number) => {
     setSelectedPairNo(pairNo);
-    setActiveTab("scorecard");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (activeTab !== "scorecard") {
+      setActiveTab("scorecard");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const handleSelectSessionBoard = (dayNo: number, boardNo: number) => {
     setSelectedDayNo(dayNo);
     setSelectedBoardNo(boardNo);
-    setActiveTab("traveller");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (activeTab !== "traveller") {
+      setActiveTab("traveller");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const handleJumpToScoreRound = (roundId: number) => {
