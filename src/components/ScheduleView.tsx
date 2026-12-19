@@ -64,12 +64,29 @@ export default function ScheduleView({
     return m;
   }, [pairs]);
 
+  const pairByRr2No = useMemo(() => {
+    const m = new Map<number, (typeof pairs)[number]>();
+    for (const p of pairs) m.set(p.rr2_pair_no ?? p.pair_no, p);
+    return m;
+  }, [pairs]);
+
   const bergerSchedule = useMemo(() => {
-    const activeNos = pairs
-      .filter((p) => p.is_active)
-      .map((p) => p.pair_no)
+    const activePairs = pairs.filter((p) => p.is_active);
+    const rr1Nos = activePairs.map((p) => p.pair_no).sort((a, b) => a - b);
+    const rr2Nos = activePairs
+      .map((p) => p.rr2_pair_no ?? p.pair_no)
       .sort((a, b) => a - b);
-    return bergerRoundRobin(activeNos, event.rr_count >= 2);
+    const rr1Only = bergerRoundRobin(rr1Nos, false);
+    if (event.rr_count < 2) return rr1Only;
+    // Generate RR2 Berger pairings using RR2 pair numbers (1..N)
+    const rr2Full = bergerRoundRobin(rr2Nos, true);
+    const rr2Only = rr2Full
+      .filter((r) => r.rr === 2)
+      .map((r, idx) => ({
+        ...r,
+        overallRound: rr1Only.length + idx + 1,
+      }));
+    return [...rr1Only, ...rr2Only];
   }, [pairs, event.rr_count]);
 
   const selectedRoundScores = useMemo(() => {
@@ -310,7 +327,10 @@ export default function ScheduleView({
                               {idx + 1}
                             </td>
                             <td className="px-3 py-2 text-center font-mono font-semibold text-slate-700">
-                              {s.pair?.pair_no ?? "?"}
+                              {selectedRound.rr_number === 2 &&
+                              s.pair?.rr2_pair_no
+                                ? s.pair.rr2_pair_no
+                                : (s.pair?.pair_no ?? "?")}
                             </td>
                             <td className="px-3 py-2 font-medium text-slate-900">
                               {s.pair
@@ -343,14 +363,24 @@ export default function ScheduleView({
               {selectedBergerRound && (
                 <div>
                   <h4 className="mb-2 text-xs font-bold tracking-wider text-slate-500 uppercase">
-                    Referensi Pertemuan Meja (Berger Table)
+                    Referensi Pertemuan Meja (Berger Table —{" "}
+                    {selectedRound.rr_number === 2
+                      ? "Nomor Pasangan RR2"
+                      : "Nomor Pasangan RR1"}
+                    )
                   </h4>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {selectedBergerRound.matches.map((m) => {
+                      const activePairLookup =
+                        selectedRound.rr_number === 2 ? pairByRr2No : pairByNo;
                       const pNs =
-                        typeof m.ns === "number" ? pairByNo.get(m.ns) : null;
+                        typeof m.ns === "number"
+                          ? activePairLookup.get(m.ns)
+                          : null;
                       const pEw =
-                        typeof m.ew === "number" ? pairByNo.get(m.ew) : null;
+                        typeof m.ew === "number"
+                          ? activePairLookup.get(m.ew)
+                          : null;
                       return (
                         <div
                           key={m.table}
@@ -360,12 +390,18 @@ export default function ScheduleView({
                             Meja {m.table}
                           </div>
                           <div className="mt-1 flex items-center justify-between gap-2 text-slate-700">
-                            <span className="truncate">
+                            <span
+                              className="min-w-0 truncate"
+                              title={pNs ? `${pNs.player1} & ${pNs.player2}` : ""}
+                            >
                               <strong className="font-mono">NS #{m.ns}</strong>{" "}
                               {pNs ? pNs.player1 : ""}
                             </span>
-                            <span className="text-slate-400">vs</span>
-                            <span className="truncate text-right">
+                            <span className="shrink-0 text-slate-400">vs</span>
+                            <span
+                              className="min-w-0 truncate text-right"
+                              title={pEw ? `${pEw.player1} & ${pEw.player2}` : ""}
+                            >
                               <strong className="font-mono">EW #{m.ew}</strong>{" "}
                               {pEw ? pEw.player1 : ""}
                             </span>
