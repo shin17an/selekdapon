@@ -44,13 +44,17 @@ function mapEvent(row: Record<string, unknown>): EventConfig {
 }
 
 export async function getEventDashboard(
-  rawEventId: string
+  rawEventId: string,
+  options?: { scorerScope?: boolean }
 ): Promise<EventDashboardData> {
   const eventId: EventId = rawEventId === "putri" ? "putri" : "putra";
   const adminAuthed = await isAdminAuthenticated();
-  // Admin reads via authenticated admin client so Scorer Panel sees pre-uploaded/live deals & travellers;
-  // Public visitors read via anon client where Postgres RLS strictly enforces Fair-Play filtering!
-  const supabase = adminAuthed ? await getAdminSupabase() : getPublicSupabase();
+  // Only the dedicated /scorer panel (when authenticated) sees live/pre-uploaded hidden boards.
+  // The public "/" page ALWAYS enforces Fair-Play (even on the scorer's logged-in laptop/projector!).
+  const allowAdminBoardView = Boolean(options?.scorerScope) && adminAuthed;
+  const supabase = allowAdminBoardView
+    ? await getAdminSupabase()
+    : getPublicSupabase();
 
   const [
     eventsRes,
@@ -91,9 +95,9 @@ export async function getEventDashboard(
   if (dealsRes.error) throw new Error(dealsRes.error.message);
   if (boardResultsRes.error) throw new Error(boardResultsRes.error.message);
 
-  // Only fetch admin audit import_logs when authenticated as admin
+  // Only fetch admin audit import_logs in authenticated /scorer scope
   let logsData: Record<string, unknown>[] = [];
-  if (adminAuthed) {
+  if (allowAdminBoardView) {
     try {
       const adminSb = await getAdminSupabase();
       const logsRes = await adminSb
@@ -266,7 +270,7 @@ export async function getEventDashboard(
   let visibleBoardDeals = boardDeals;
   let visibleBoardResults = boardResults;
 
-  if (event.hide_live_boards && !adminAuthed) {
+  if (event.hide_live_boards && !allowAdminBoardView) {
     const completedRoundNos = new Set<number>(
       rounds.filter((r) => r.status === "completed").map((r) => r.round_no)
     );

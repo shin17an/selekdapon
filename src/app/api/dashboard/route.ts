@@ -6,7 +6,8 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   try {
     const event = request.nextUrl.searchParams.get("event") || "putra";
-    const data = await getEventDashboard(event);
+    const scorerScope = request.nextUrl.searchParams.get("scope") === "scorer";
+    const data = await getEventDashboard(event, { scorerScope });
     return NextResponse.json(data, {
       headers: { "Cache-Control": "no-store, max-age=0" },
     });

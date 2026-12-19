@@ -23,7 +23,7 @@ export default async function ScorerPage({
   const roundId = sp.roundId ? Number(sp.roundId) : null;
 
   const [initialData, initialIsAdmin] = await Promise.all([
-    getEventDashboard(eventId),
+    getEventDashboard(eventId, { scorerScope: true }),
     isAdminAuthenticated(),
   ]);
 

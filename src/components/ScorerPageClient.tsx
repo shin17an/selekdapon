@@ -38,7 +38,7 @@ export default function ScorerPageClient({
   const fetchDashboard = useCallback(async (targetEvent: EventId) => {
     setRefreshing(true);
     try {
-      const res = await fetch(`/api/dashboard?event=${targetEvent}`, {
+      const res = await fetch(`/api/dashboard?event=${targetEvent}&scope=scorer`, {
         cache: "no-store",
       });
       if (res.ok) {
