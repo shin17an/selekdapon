@@ -182,15 +182,45 @@ export async function POST(request: NextRequest) {
       if (up.error) throw new Error(up.error.message);
     }
 
+    // 1b. Remove any stale/erased board_results for this (event_id, day_no) that were erased in Bridgemate
+    const activeKeys = new Set(
+      brRows.map(
+        (r) => `${r.board_no}:${r.ns_pair_id}:${r.ew_pair_id}`
+      )
+    );
+    const existingBrRes = await supabase
+      .from("board_results")
+      .select("id, board_no, ns_pair_id, ew_pair_id")
+      .eq("event_id", eventId)
+      .eq("day_no", dayNo);
+    if (!existingBrRes.error && existingBrRes.data) {
+      const staleIds = existingBrRes.data
+        .filter(
+          (row) =>
+            !activeKeys.has(`${row.board_no}:${row.ns_pair_id}:${row.ew_pair_id}`)
+        )
+        .map((row) => toNum(row.id))
+        .filter((id) => id > 0);
+      if (staleIds.length > 0) {
+        const delStale = await supabase
+          .from("board_results")
+          .delete()
+          .in("id", staleIds);
+        if (delStale.error) throw new Error(delStale.error.message);
+      }
+    }
+
     // 2. Update Round statuses & finalize round_scores for completed rounds
     const completedRoundLabels: string[] = [];
     const inProgressRoundLabels: string[] = [];
     const rsRowsAll: Record<string, unknown>[] = [];
+    const seenSessionRoundNos = new Set<number>();
 
     for (const summary of parsed.roundSummaries) {
       const overallRoundNo = roundOffset + summary.localRound;
       const roundObj = roundByNo.get(overallRoundNo);
       if (!roundObj) continue;
+      seenSessionRoundNos.add(overallRoundNo);
 
       if (summary.isComplete) {
         completedRoundLabels.push(roundObj.label);
@@ -237,6 +267,18 @@ export async function POST(request: NextRequest) {
             .eq("id", roundObj.id);
           if (upd.error) throw new Error(upd.error.message);
         }
+      }
+    }
+
+    // If an in_progress round in this session had all its entries erased in Bridgemate, revert to scheduled
+    for (let rNo = session.roundStart; rNo <= session.roundEnd; rNo++) {
+      if (seenSessionRoundNos.has(rNo)) continue;
+      const roundObj = roundByNo.get(rNo);
+      if (roundObj && roundObj.status === "in_progress") {
+        await supabase
+          .from("rounds")
+          .update({ status: "scheduled", imported_at: nowIso })
+          .eq("id", roundObj.id);
       }
     }
 
