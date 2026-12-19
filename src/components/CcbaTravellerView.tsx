@@ -132,6 +132,7 @@ export default function CcbaTravellerView({
           return (
             <button
               key={s.dayNo}
+              type="button"
               onClick={() => onSelectSessionBoard(s.dayNo, 1)}
               className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-bold transition ${
                 active
@@ -181,6 +182,7 @@ export default function CcbaTravellerView({
               </span>
               <div className="flex items-center gap-1.5">
                 <button
+                  type="button"
                   disabled={prevBoard === null}
                   onClick={() =>
                     prevBoard !== null &&
@@ -195,6 +197,7 @@ export default function CcbaTravellerView({
                   Board {activeBoardNo}
                 </span>
                 <button
+                  type="button"
                   disabled={nextBoard === null}
                   onClick={() =>
                     nextBoard !== null &&
@@ -220,6 +223,7 @@ export default function CcbaTravellerView({
                   {grp.boards.map((b) => (
                     <button
                       key={b}
+                      type="button"
                       onClick={() =>
                         onSelectSessionBoard(activeSession.dayNo, b)
                       }
@@ -238,7 +242,7 @@ export default function CcbaTravellerView({
           </div>
 
           {/* Main Split View */}
-          <div className="grid gap-4 lg:grid-cols-12">
+          <div className="grid gap-4 lg:min-h-[540px] lg:grid-cols-12">
             <div className="min-w-0 lg:col-span-5">
               {deal ? (
                 <HandDiagramCard deal={deal} />

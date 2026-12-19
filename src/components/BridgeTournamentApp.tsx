@@ -83,19 +83,25 @@ export default function BridgeTournamentApp({
   }, [eventId, fetchDashboard]);
 
   const handleSelectPair = (pairNo: number) => {
+    const savedY = typeof window !== "undefined" ? window.scrollY : 0;
     setSelectedPairNo(pairNo);
     if (activeTab !== "scorecard") {
       setActiveTab("scorecard");
       window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (typeof window !== "undefined") {
+      requestAnimationFrame(() => window.scrollTo(0, savedY));
     }
   };
 
   const handleSelectSessionBoard = (dayNo: number, boardNo: number) => {
+    const savedY = typeof window !== "undefined" ? window.scrollY : 0;
     setSelectedDayNo(dayNo);
     setSelectedBoardNo(boardNo);
     if (activeTab !== "traveller") {
       setActiveTab("traveller");
       window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (typeof window !== "undefined") {
+      requestAnimationFrame(() => window.scrollTo(0, savedY));
     }
   };
 

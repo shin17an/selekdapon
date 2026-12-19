@@ -26,6 +26,7 @@
   body {
     max-width: 100%;
     overflow-x: clip;
+    overflow-anchor: none;
     background-color: #eef2f7;
     color: #0f172a;
     font-family: "CambriaDigits", var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
