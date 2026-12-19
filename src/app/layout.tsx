@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Caladea, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
 export const viewport: Viewport = {
@@ -10,13 +10,14 @@ export const viewport: Viewport = {
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  variable: "--font-sans",
+  variable: "--font-jakarta",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const caladea = Caladea({
   subsets: ["latin"],
-  variable: "--font-mono",
+  weight: ["400", "700"],
+  variable: "--font-cambria-web",
   display: "swap",
 });
 
@@ -39,7 +40,7 @@ export default function RootLayout({
   return (
     <html
       lang="id"
-      className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
+      className={`${plusJakarta.variable} ${caladea.variable}`}
     >
       <body className="min-h-screen font-sans antialiased">{children}</body>
     </html>

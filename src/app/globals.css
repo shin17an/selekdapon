@@ -1,5 +1,26 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "CambriaDigits";
+  src: local("Cambria"), local("Cambria Regular");
+  font-weight: 400;
+  font-style: normal;
+  unicode-range: U+0030-0039;
+}
+
+@font-face {
+  font-family: "CambriaDigits";
+  src: local("Cambria Bold"), local("Cambria-Bold"), local("Cambria");
+  font-weight: 600 900;
+  font-style: normal;
+  unicode-range: U+0030-0039;
+}
+
+@theme inline {
+  --font-sans: "CambriaDigits", var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Cambria", var(--font-cambria-web), "Cambria Math", Georgia, serif;
+}
+
 @layer base {
   html,
   body {
@@ -7,6 +28,7 @@
     overflow-x: clip;
     background-color: #eef2f7;
     color: #0f172a;
+    font-family: "CambriaDigits", var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
@@ -19,8 +41,10 @@
   scrollbar-width: none;
 }
 
+.font-mono,
 .tabular-nums {
-  font-variant-numeric: tabular-nums;
+  font-family: "Cambria", var(--font-cambria-web), "Cambria Math", Georgia, serif !important;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 @media print {
