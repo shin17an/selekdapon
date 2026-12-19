@@ -6,6 +6,7 @@ import {
   Calculator,
   CheckCircle2,
   ClipboardPaste,
+  Edit3,
   FileSpreadsheet,
   FileUp,
   KeyRound,
@@ -19,11 +20,13 @@ import {
   Settings,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import {
   boardInfo,
   calculateRawScore,
   diffToImp,
+  parseCompactContractScore,
   wbfContinuousVp,
   wbfDiscreteVp,
 } from "@/lib/bridge";
@@ -2862,21 +2865,131 @@ function AdminLiveTravellerSection({
   const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
+  // Inline Traveller Score Editor state
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editContract, setEditContract] = useState("");
+  const [editDeclarer, setEditDeclarer] = useState("N");
+  const [editLead, setEditLead] = useState("");
+  const [useManualScore, setUseManualScore] = useState(false);
+  const [editNsScore, setEditNsScore] = useState("0");
+  const [useManualMp, setUseManualMp] = useState(false);
+  const [editMpNs, setEditMpNs] = useState("5");
+  const [editMpEw, setEditMpEw] = useState("5");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState("");
+
   // Reset focus cleanly when switching between Putra and Putri
   useEffect(() => {
     setSelectedDayNo(initialFocus.dayNo);
     setSelectedBoardNo(initialFocus.boardNo);
+    setEditingId(null);
+    setEditError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [event.id]);
 
-  // Optional 10-second live refresh inside this monitoring tab only
+  // Optional 10-second live refresh inside this monitoring tab only (paused while editing!)
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || editingId !== null) return;
     const id = setInterval(() => {
       onRefresh().catch(() => {});
     }, 10000);
     return () => clearInterval(id);
-  }, [autoRefresh, onRefresh]);
+  }, [autoRefresh, editingId, onRefresh]);
+
+  const pairById = useMemo(
+    () => new Map(pairs.map((p) => [p.id, p])),
+    [pairs]
+  );
+
+  const selectedBoardRows = useMemo(
+    () =>
+      boardResults
+        .filter(
+          (br) => br.day_no === selectedDayNo && br.board_no === selectedBoardNo
+        )
+        .sort((a, b) => b.ns_score - a.ns_score || a.ns_pair_no - b.ns_pair_no),
+    [boardResults, selectedDayNo, selectedBoardNo]
+  );
+
+  const liveCalcPreview = useMemo(
+    () => parseCompactContractScore(selectedBoardNo, editContract, editDeclarer),
+    [selectedBoardNo, editContract, editDeclarer]
+  );
+
+  const startEditRow = (row: (typeof boardResults)[number]) => {
+    setEditingId(row.id);
+    setEditContract(row.contract);
+    setEditDeclarer(row.declarer || "N");
+    setEditLead(row.lead_card || "");
+    setUseManualScore(false);
+    setEditNsScore(String(row.ns_score));
+    setUseManualMp(false);
+    setEditMpNs(String(row.mp_ns));
+    setEditMpEw(String(row.mp_ew));
+    setEditError("");
+  };
+
+  const handleSaveEditedRow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingId === null) return;
+    setEditBusy(true);
+    setEditError("");
+    try {
+      const res = await fetch(`/api/board-results/${editingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contract: editContract,
+          declarer: editDeclarer,
+          lead_card: editLead,
+          use_manual_score: useManualScore,
+          ns_score: Number(editNsScore),
+          use_manual_mp: useManualMp,
+          mp_ns: Number(editMpNs),
+          mp_ew: Number(editMpEw),
+        }),
+      });
+      const json = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) {
+        setEditError(json.error ?? "Gagal menyimpan perubahan skor meja.");
+        return;
+      }
+      setEditingId(null);
+      await onRefresh();
+    } catch {
+      setEditError("Gagal menghubungi server saat menyimpan skor meja.");
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const handleDeleteRow = async (row: (typeof boardResults)[number]) => {
+    if (
+      !window.confirm(
+        `Hapus hasil meja Board ${row.board_no} (NS #${row.ns_pair_no} vs EW #${row.ew_pair_no}, ${row.contract}) dan hitung ulang MP meja lainnya?`
+      )
+    ) {
+      return;
+    }
+    setEditBusy(true);
+    setEditError("");
+    try {
+      const res = await fetch(`/api/board-results/${row.id}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setEditError(json.error ?? "Gagal menghapus baris traveller.");
+        return;
+      }
+      if (editingId === row.id) setEditingId(null);
+      await onRefresh();
+    } catch {
+      setEditError("Gagal menghubungi server saat menghapus baris traveller.");
+    } finally {
+      setEditBusy(false);
+    }
+  };
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -3011,9 +3124,340 @@ function AdminLiveTravellerSection({
         onSelectSessionBoard={(dayNo, boardNo) => {
           setSelectedDayNo(dayNo);
           setSelectedBoardNo(boardNo);
+          setEditingId(null);
+          setEditError("");
         }}
         onSelectPair={() => {}}
       />
+
+      {/* Admin Inline Score Editor for Selected Board */}
+      <div className="overflow-hidden rounded-2xl border border-indigo-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50/70 px-4 py-3">
+          <div>
+            <h3 className="text-sm font-bold text-indigo-950">
+              Edit / Koreksi Skor Meja — Board {selectedBoardNo} (Sesi{" "}
+              {selectedDayNo} • Vul: {boardInfo(selectedBoardNo).vulnerability})
+            </h3>
+            <p className="text-[11px] text-indigo-900/80">
+              Ubah kontrak, declarer, atau skor NS/MP secara langsung — sistem
+              otomatis menghitung ulang Matchpoints semua meja pada papan ini &amp;
+              memperbarui klasemen.{" "}
+              <span className="font-semibold">
+                Catatan: jika sesi ini masih aktif di-auto-sync lewat{" "}
+                <code>.bws</code>, samakan juga koreksi di Bridgemate/BCS agar
+                tidak tertimpa saat file <code>.bws</code> berubah.
+              </span>
+            </p>
+          </div>
+          {editingId !== null && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+              Auto-refresh dijeda saat edit
+            </span>
+          )}
+        </div>
+
+        {editError && (
+          <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{editError}</span>
+          </div>
+        )}
+
+        {selectedBoardRows.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-500">
+            Belum ada hasil meja masuk pada Board {selectedBoardNo} (Sesi{" "}
+            {selectedDayNo}).
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-500 uppercase">
+                <tr>
+                  <th className="px-3 py-2">Pasangan (NS vs EW)</th>
+                  <th className="px-3 py-2">Kontrak</th>
+                  <th className="px-2 py-2 text-center">By</th>
+                  <th className="px-2 py-2 text-center">Lead</th>
+                  <th className="px-3 py-2 text-right">NS Score</th>
+                  <th className="px-3 py-2 text-right">MP NS / EW</th>
+                  <th className="px-3 py-2 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {selectedBoardRows.map((row) => {
+                  const ns = pairById.get(row.ns_pair_id);
+                  const ew = pairById.get(row.ew_pair_id);
+                  const dispNs =
+                    selectedDayNo >= 3 && ns?.rr2_pair_no
+                      ? ns.rr2_pair_no
+                      : row.ns_pair_no;
+                  const dispEw =
+                    selectedDayNo >= 3 && ew?.rr2_pair_no
+                      ? ew.rr2_pair_no
+                      : row.ew_pair_no;
+                  const isEditing = editingId === row.id;
+
+                  return (
+                    <React.Fragment key={row.id}>
+                      <tr
+                        className={
+                          isEditing ? "bg-indigo-50/70" : "hover:bg-slate-50"
+                        }
+                      >
+                        <td className="px-3 py-2">
+                          <div className="font-semibold text-[#16447a]">
+                            NS #{dispNs}{" "}
+                            <span className="font-normal text-slate-700">
+                              {ns ? `${ns.player1} / ${ns.player2}` : ""}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            EW #{dispEw}{" "}
+                            {ew ? `${ew.player1} / ${ew.player2}` : ""}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 font-mono font-bold text-slate-900">
+                          {row.contract}
+                        </td>
+                        <td className="px-2 py-2 text-center font-mono font-bold text-slate-700">
+                          {row.declarer || "—"}
+                        </td>
+                        <td className="px-2 py-2 text-center font-mono text-slate-600">
+                          {row.lead_card || "—"}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
+                            row.ns_score > 0
+                              ? "text-emerald-700"
+                              : row.ns_score < 0
+                                ? "text-rose-700"
+                                : "text-slate-600"
+                          }`}
+                        >
+                          {row.ns_score > 0 ? `+${row.ns_score}` : row.ns_score}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-slate-800 tabular-nums">
+                          {row.mp_ns} / {row.mp_ew}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isEditing
+                                  ? setEditingId(null)
+                                  : startEditRow(row)
+                              }
+                              disabled={editBusy}
+                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
+                            >
+                              {isEditing ? (
+                                <>
+                                  <X className="h-3 w-3" />
+                                  Tutup
+                                </>
+                              ) : (
+                                <>
+                                  <Edit3 className="h-3 w-3" />
+                                  Edit Skor
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRow(row)}
+                              disabled={editBusy}
+                              className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                              title="Hapus hasil meja ini"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+
+                      {isEditing && (
+                        <tr className="bg-amber-50/60">
+                          <td colSpan={7} className="px-4 py-3">
+                            <form
+                              onSubmit={handleSaveEditedRow}
+                              className="space-y-3"
+                            >
+                              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                    Kontrak &amp; Hasil
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editContract}
+                                    onChange={(e) =>
+                                      setEditContract(e.target.value)
+                                    }
+                                    placeholder="Contoh: 4S=, 3NT+1, 4Cx-2, PASS, A+"
+                                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                    required
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                    Declarer (By)
+                                  </label>
+                                  <select
+                                    value={editDeclarer}
+                                    onChange={(e) =>
+                                      setEditDeclarer(e.target.value)
+                                    }
+                                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                  >
+                                    <option value="N">N (North)</option>
+                                    <option value="S">S (South)</option>
+                                    <option value="E">E (East)</option>
+                                    <option value="W">W (West)</option>
+                                    <option value="">— (PASS / Adj)</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                    Lead (Opsional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editLead}
+                                    onChange={(e) => setEditLead(e.target.value)}
+                                    placeholder="Misal: HK, S2"
+                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                    Hasil Hitung Otomatis (WBF)
+                                  </label>
+                                  <div className="mt-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs">
+                                    {liveCalcPreview.valid ? (
+                                      liveCalcPreview.adjusted ? (
+                                        <span className="font-bold text-amber-800">
+                                          Adj: {liveCalcPreview.adjusted.nsPct}% /{" "}
+                                          {liveCalcPreview.adjusted.ewPct}%
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className={`font-bold ${
+                                            liveCalcPreview.nsScore > 0
+                                              ? "text-emerald-700"
+                                              : liveCalcPreview.nsScore < 0
+                                                ? "text-rose-700"
+                                                : "text-slate-700"
+                                          }`}
+                                        >
+                                          NS:{" "}
+                                          {liveCalcPreview.nsScore > 0
+                                            ? `+${liveCalcPreview.nsScore}`
+                                            : liveCalcPreview.nsScore}{" "}
+                                          ({liveCalcPreview.normalizedContract})
+                                        </span>
+                                      )
+                                    ) : (
+                                      <span className="text-rose-600">
+                                        Format kontrak belum valid
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-4 border-t border-amber-200/80 pt-2.5 text-[11px]">
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={useManualScore}
+                                    onChange={(e) =>
+                                      setUseManualScore(e.target.checked)
+                                    }
+                                    className="h-3.5 w-3.5 accent-indigo-700"
+                                  />
+                                  Override NS Score Manual
+                                </label>
+                                {useManualScore && (
+                                  <input
+                                    type="number"
+                                    value={editNsScore}
+                                    onChange={(e) =>
+                                      setEditNsScore(e.target.value)
+                                    }
+                                    className="w-24 rounded-lg border border-amber-400 bg-white px-2 py-1 font-mono text-xs font-bold"
+                                    placeholder="+420 / -100"
+                                  />
+                                )}
+
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={useManualMp}
+                                    onChange={(e) =>
+                                      setUseManualMp(e.target.checked)
+                                    }
+                                    className="h-3.5 w-3.5 accent-indigo-700"
+                                  />
+                                  Override MP Manual (TD Adj)
+                                </label>
+                                {useManualMp && (
+                                  <div className="inline-flex items-center gap-1.5 font-mono">
+                                    <span>NS:</span>
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      value={editMpNs}
+                                      onChange={(e) =>
+                                        setEditMpNs(e.target.value)
+                                      }
+                                      className="w-16 rounded-lg border border-amber-400 bg-white px-2 py-1 text-xs font-bold"
+                                    />
+                                    <span>EW:</span>
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      value={editMpEw}
+                                      onChange={(e) =>
+                                        setEditMpEw(e.target.value)
+                                      }
+                                      className="w-16 rounded-lg border border-amber-400 bg-white px-2 py-1 text-xs font-bold"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingId(null)}
+                                  disabled={editBusy}
+                                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={editBusy}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
+                                >
+                                  <Save className="h-3.5 w-3.5" />
+                                  {editBusy
+                                    ? "Menyimpan..."
+                                    : "Simpan & Hitung Ulang MP"}
+                                </button>
+                              </div>
+                            </form>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

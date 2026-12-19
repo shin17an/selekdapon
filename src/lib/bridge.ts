@@ -389,3 +389,147 @@ export function computeStandings(
     };
   });
 }
+
+/**
+ * Parse a compact contract string such as "4S=", "3NT+1", "4Cx-2", "PASS",
+ * "A+", "A=", "A-", or "60%/40%" and calculate the exact NS score using WBF rules.
+ */
+export function parseCompactContractScore(
+  boardNo: number,
+  contractInput: string,
+  declarerInput: string
+): {
+  normalizedContract: string;
+  normalizedDeclarer: string;
+  nsScore: number;
+  adjusted: { nsPct: number; ewPct: number } | null;
+  valid: boolean;
+} {
+  const raw = contractInput.trim().toUpperCase().replace(/\s+/g, "");
+  const dir = declarerInput.trim().toUpperCase();
+
+  if (!raw) {
+    return {
+      normalizedContract: "",
+      normalizedDeclarer: dir,
+      nsScore: 0,
+      adjusted: null,
+      valid: false,
+    };
+  }
+
+  // Adjusted / artificial scores (A+, A=, A-, 60/40, 60%/40%, AVE+/AVE-)
+  if (raw === "A+" || raw === "AVE+" || raw === "AVG+") {
+    return {
+      normalizedContract: "A+",
+      normalizedDeclarer: "",
+      nsScore: 0,
+      adjusted: { nsPct: 60, ewPct: 40 },
+      valid: true,
+    };
+  }
+  if (raw === "A=" || raw === "AVE=" || raw === "AVG=" || raw === "AVE") {
+    return {
+      normalizedContract: "A=",
+      normalizedDeclarer: "",
+      nsScore: 0,
+      adjusted: { nsPct: 50, ewPct: 50 },
+      valid: true,
+    };
+  }
+  if (raw === "A-" || raw === "AVE-" || raw === "AVG-") {
+    return {
+      normalizedContract: "A-",
+      normalizedDeclarer: "",
+      nsScore: 0,
+      adjusted: { nsPct: 40, ewPct: 60 },
+      valid: true,
+    };
+  }
+  const mSplitPct = raw.match(/^(\d{1,3})%?[/-](\d{1,3})%?$/);
+  if (mSplitPct) {
+    const a = Number(mSplitPct[1]);
+    const b = Number(mSplitPct[2]);
+    if (a <= 100 && b <= 100) {
+      return {
+        normalizedContract: `${a}%/${b}%`,
+        normalizedDeclarer: "",
+        nsScore: 0,
+        adjusted: { nsPct: a, ewPct: b },
+        valid: true,
+      };
+    }
+  }
+  const mSplitAvg = raw.match(/^(?:AVE|AVG|A)([+=-])[/-](?:AVE|AVG|A)([+=-])$/);
+  if (mSplitAvg) {
+    const toPct = (c: string) => (c === "+" ? 60 : c === "-" ? 40 : 50);
+    return {
+      normalizedContract: `A${mSplitAvg[1]}/A${mSplitAvg[2]}`,
+      normalizedDeclarer: "",
+      nsScore: 0,
+      adjusted: { nsPct: toPct(mSplitAvg[1]), ewPct: toPct(mSplitAvg[2]) },
+      valid: true,
+    };
+  }
+
+  // Passed out
+  if (raw === "PASS" || raw === "AP" || raw === "PO" || raw === "ALLPASS") {
+    return {
+      normalizedContract: "PASS",
+      normalizedDeclarer: "",
+      nsScore: 0,
+      adjusted: null,
+      valid: true,
+    };
+  }
+
+  // Standard compact contract: e.g. 4S=, 3NT+1, 4CX-2, 6HXX=, 2D-1
+  const m = raw.match(/^([1-7])(C|D|H|S|NT|N)(XX|X)?(=|[+-]\d+)?$/);
+  if (!m) {
+    return {
+      normalizedContract: contractInput.trim(),
+      normalizedDeclarer: dir,
+      nsScore: 0,
+      adjusted: null,
+      valid: false,
+    };
+  }
+
+  const level = Number(m[1]);
+  const strain = (m[2] === "N" ? "NT" : m[2]) as "C" | "D" | "H" | "S" | "NT";
+  const doubled: 0 | 1 | 2 = m[3] === "XX" ? 2 : m[3] === "X" ? 1 : 0;
+  const suffix = m[4] || "=";
+  const target = 6 + level;
+  let tricksMade = target;
+  if (suffix.startsWith("+")) tricksMade = target + Number(suffix.slice(1));
+  else if (suffix.startsWith("-")) tricksMade = target - Number(suffix.slice(1));
+
+  if (tricksMade < 0 || tricksMade > 13 || !["N", "S", "E", "W"].includes(dir)) {
+    return {
+      normalizedContract: contractInput.trim(),
+      normalizedDeclarer: dir,
+      nsScore: 0,
+      adjusted: null,
+      valid: false,
+    };
+  }
+
+  const vul = isVulnerable(boardNo, dir);
+  const rawDecl = calculateRawScore({
+    level,
+    strain,
+    doubled,
+    vulnerable: vul,
+    tricksMade,
+  });
+  const nsScore = dir === "N" || dir === "S" ? rawDecl : -rawDecl;
+  const dblStr = doubled === 2 ? "xx" : doubled === 1 ? "x" : "";
+
+  return {
+    normalizedContract: `${level}${strain}${dblStr}${suffix}`,
+    normalizedDeclarer: dir,
+    nsScore,
+    adjusted: null,
+    valid: true,
+  };
+}
