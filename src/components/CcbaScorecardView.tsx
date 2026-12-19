@@ -213,6 +213,21 @@ export default function CcbaScorecardView({
     return { x, y, pct, label: g.label };
   });
 
+  const isRr2Active = useMemo(
+    () => rounds.some((r) => r.rr_number === 2 && r.status !== "scheduled"),
+    [rounds]
+  );
+  const getActivePairNo = (p: { pair_no: number; rr2_pair_no: number | null }) =>
+    isRr2Active && p.rr2_pair_no ? p.rr2_pair_no : p.pair_no;
+  const sortedActivePairs = useMemo(
+    () =>
+      pairs
+        .filter((p) => p.is_active)
+        .sort((a, b) => getActivePairNo(a) - getActivePairNo(b)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pairs, isRr2Active]
+  );
+
   return (
     <div className="space-y-4">
       {/* Pair Quick-Picker Strip */}
@@ -226,9 +241,9 @@ export default function CcbaScorecardView({
             Ranking
           </button>
           <span className="text-xs font-bold text-slate-500">Pilih Pair:</span>
-          {pairs
-            .filter((p) => p.is_active)
-            .map((p) => (
+          {sortedActivePairs.map((p) => {
+            const dispNo = getActivePairNo(p);
+            return (
               <button
                 key={p.id}
                 onClick={() => onSelectPair(p.pair_no)}
@@ -239,9 +254,10 @@ export default function CcbaScorecardView({
                 }`}
                 title={`${p.player1} & ${p.player2}`}
               >
-                #{p.pair_no}
+                #{dispNo}
               </button>
-            ))}
+            );
+          })}
         </div>
 
         <div className="w-full min-w-0 lg:w-80 lg:shrink-0">
@@ -252,7 +268,7 @@ export default function CcbaScorecardView({
           >
             {standings.map((s) => (
               <option key={s.pair.id} value={s.pair.pair_no}>
-                #{s.rank} • Pair #{s.pair.pair_no} — {s.pair.player1} &amp;{" "}
+                #{s.rank} • Pair #{getActivePairNo(s.pair)} — {s.pair.player1} &amp;{" "}
                 {s.pair.player2} ({s.totalScore.toFixed(2)}%)
               </option>
             ))}
@@ -267,7 +283,7 @@ export default function CcbaScorecardView({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-blue-200 sm:text-xs">
                 <span className="rounded bg-white/15 px-2 py-0.5 font-mono font-bold text-white">
-                  PAIR #{pair.pair_no}
+                  PAIR #{getActivePairNo(pair)}
                 </span>
                 <span>•</span>
                 <span>{event.name}</span>
@@ -414,7 +430,16 @@ export default function CcbaScorecardView({
                           onClick={() => onSelectPair(grp.oppPairNo!)}
                           className="font-bold text-[#16447a] hover:underline"
                         >
-                          #{grp.oppPairNo} {grp.oppNames}
+                          #
+                          {(() => {
+                            const op = pairs.find(
+                              (x) => x.pair_no === grp.oppPairNo
+                            );
+                            return grp.dayNo >= 3 && op?.rr2_pair_no
+                              ? op.rr2_pair_no
+                              : grp.oppPairNo;
+                          })()}{" "}
+                          {grp.oppNames}
                         </button>
                       </span>
                     ) : (

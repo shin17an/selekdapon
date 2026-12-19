@@ -10,8 +10,20 @@ interface Props {
 }
 
 export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
-  const { event, rounds, standings, boardResults } = data;
+  const { event, pairs, rounds, standings, boardResults } = data;
   const [filterRr, setFilterRr] = useState<"completed" | 1 | 2>("completed");
+
+  const isRr2Running = useMemo(
+    () => rounds.some((r) => r.rr_number === 2 && r.status !== "scheduled"),
+    [rounds]
+  );
+  const useRr2Numbers =
+    filterRr === 2 || (filterRr === "completed" && isRr2Running);
+
+  const pairById = useMemo(
+    () => new Map(pairs.map((p) => [p.id, p])),
+    [pairs]
+  );
 
   const visibleRounds = useMemo(() => {
     if (filterRr === "completed") {
@@ -31,11 +43,17 @@ export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
         br.board_no,
         event.boards_per_round
       );
-      map.set(`${br.ns_pair_id}:${rNo}`, { oppNo: br.ew_pair_no, dir: "NS" });
-      map.set(`${br.ew_pair_id}:${rNo}`, { oppNo: br.ns_pair_no, dir: "EW" });
+      const nsPair = pairById.get(br.ns_pair_id);
+      const ewPair = pairById.get(br.ew_pair_id);
+      const dispNs =
+        br.day_no >= 3 && nsPair?.rr2_pair_no ? nsPair.rr2_pair_no : br.ns_pair_no;
+      const dispEw =
+        br.day_no >= 3 && ewPair?.rr2_pair_no ? ewPair.rr2_pair_no : br.ew_pair_no;
+      map.set(`${br.ns_pair_id}:${rNo}`, { oppNo: dispEw, dir: "NS" });
+      map.set(`${br.ew_pair_id}:${rNo}`, { oppNo: dispNs, dir: "EW" });
     }
     return map;
-  }, [boardResults, event.id, event.boards_per_round]);
+  }, [boardResults, event.id, event.boards_per_round, pairById]);
 
   return (
     <div className="space-y-4">
@@ -112,8 +130,11 @@ export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
                       </span>
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-slate-900">
-                          #{row.pair.pair_no} {row.pair.player1} /{" "}
-                          {row.pair.player2}
+                          #
+                          {useRr2Numbers && row.pair.rr2_pair_no
+                            ? row.pair.rr2_pair_no
+                            : row.pair.pair_no}{" "}
+                          {row.pair.player1} / {row.pair.player2}
                         </div>
                       </div>
                     </div>

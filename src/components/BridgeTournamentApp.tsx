@@ -102,7 +102,15 @@ export default function BridgeTournamentApp({
   const completedRoundsCount = data.rounds.filter(
     (r) => r.status === "completed"
   ).length;
+  const isRr2Active = data.rounds.some(
+    (r) => r.rr_number === 2 && r.status !== "scheduled"
+  );
   const leader = data.standings[0];
+  const leaderPairNo = leader
+    ? isRr2Active && leader.pair.rr2_pair_no
+      ? leader.pair.rr2_pair_no
+      : leader.pair.pair_no
+    : 0;
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#eef2f7] pb-14">
@@ -216,7 +224,7 @@ export default function BridgeTournamentApp({
               <span className="min-w-0 max-w-full break-words">
                 Pemimpin:{" "}
                 <strong className="text-amber-300">
-                  #{leader.pair.pair_no} {leader.pair.player1} &amp;{" "}
+                  #{leaderPairNo} {leader.pair.player1} &amp;{" "}
                   {leader.pair.player2} ({leader.totalScore.toFixed(2)}%)
                 </strong>
               </span>
