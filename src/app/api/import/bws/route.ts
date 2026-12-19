@@ -1,0 +1,301 @@
+import crypto from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { isAdminAuthenticated } from "@/lib/auth";
+import { parseBridgemateBwsBuffer } from "@/lib/bws-parser";
+import { getAdminSupabase, toNum } from "@/lib/db";
+import { getSessionByDayNo } from "@/lib/sessions";
+import type { EventId } from "@/lib/types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const MAX_BWS_BYTES = 10 * 1024 * 1024; // 10 MB
+
+function isValidSyncToken(request: NextRequest): boolean {
+  const expected = process.env.BWS_SYNC_KEY?.trim();
+  if (!expected || expected.length < 16) return false;
+
+  const authHeader = request.headers.get("authorization") ?? "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const headerKey = (request.headers.get("x-bws-sync-key") ?? "").trim();
+  const provided = bearer || headerKey;
+  if (!provided) return false;
+
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export async function POST(request: NextRequest) {
+  const authedViaCookie = await isAdminAuthenticated();
+  const authedViaToken = !authedViaCookie && isValidSyncToken(request);
+  if (!authedViaCookie && !authedViaToken) {
+    return NextResponse.json(
+      { error: "Unauthorized — login Scorer atau sertakan Sync Key yang valid." },
+      { status: 401 }
+    );
+  }
+
+  try {
+    const formData = await request.formData();
+    const file = formData.get("file");
+    const rawEventId = String(formData.get("eventId") ?? "putra").trim();
+    const eventId: EventId = rawEventId === "putri" ? "putri" : "putra";
+    const dayNo = Math.min(4, Math.max(1, Math.floor(toNum(formData.get("dayNo"), 1))));
+    const autoComplete =
+      String(formData.get("autoCompleteRounds") ?? "1").trim() !== "0";
+    const skipIfSameCount =
+      String(formData.get("silentLog") ?? "0").trim() === "1";
+
+    if (!(file instanceof File)) {
+      return NextResponse.json(
+        { error: "File .bws belum dipilih." },
+        { status: 400 }
+      );
+    }
+    if (file.size === 0) {
+      return NextResponse.json(
+        { error: "File .bws kosong (0 bytes)." },
+        { status: 400 }
+      );
+    }
+    if (file.size > MAX_BWS_BYTES) {
+      return NextResponse.json(
+        { error: "Ukuran file terlalu besar (maksimal 10 MB)." },
+        { status: 413 }
+      );
+    }
+
+    const supabase = await getAdminSupabase();
+
+    // Load event, pairs, and rounds
+    const [evRes, pairsRes, roundsRes] = await Promise.all([
+      supabase.from("events").select("*").eq("id", eventId).maybeSingle(),
+      supabase
+        .from("pairs")
+        .select("id, pair_no, is_active")
+        .eq("event_id", eventId),
+      supabase
+        .from("rounds")
+        .select("id, round_no, label, status, board_start, board_end")
+        .eq("event_id", eventId)
+        .order("round_no", { ascending: true }),
+    ]);
+
+    if (evRes.error || !evRes.data) {
+      return NextResponse.json(
+        { error: `Kategori '${eventId}' tidak ditemukan.` },
+        { status: 404 }
+      );
+    }
+    if (pairsRes.error) throw new Error(pairsRes.error.message);
+    if (roundsRes.error) throw new Error(roundsRes.error.message);
+
+    const boardsPerRound = toNum(evRes.data.boards_per_round, 6);
+    const neubergTop = toNum(evRes.data.neuberg_top, 10);
+    const activePairs = (pairsRes.data ?? []).filter((p) => p.is_active);
+    const expectedTables = Math.max(1, Math.floor(activePairs.length / 2));
+
+    const pairIdByNo = new Map<number, number>();
+    for (const p of pairsRes.data ?? []) {
+      pairIdByNo.set(toNum(p.pair_no), toNum(p.id));
+    }
+
+    const roundByNo = new Map<
+      number,
+      { id: number; round_no: number; label: string; status: string }
+    >();
+    for (const r of roundsRes.data ?? []) {
+      roundByNo.set(toNum(r.round_no), {
+        id: toNum(r.id),
+        round_no: toNum(r.round_no),
+        label: String(r.label),
+        status: String(r.status),
+      });
+    }
+
+    const arrayBuffer = await file.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+
+    const parsed = parseBridgemateBwsBuffer(buffer, {
+      expectedTables,
+      boardsPerRound,
+      neubergTop,
+    });
+
+    // Safety guard: prevent accidentally syncing Putri .bws (5 tables) into Putra (6 tables) or vice versa!
+    if (
+      parsed.sectionTables > 0 &&
+      parsed.sectionTables !== expectedTables
+    ) {
+      return NextResponse.json(
+        {
+          error: `Jumlah meja di file .bws (${parsed.sectionTables} meja — "${parsed.sessionName || parsed.sectionDescription}") tidak cocok dengan kategori ${evRes.data.name} (${expectedTables} meja). Pastikan file .bws sesuai kategorinya!`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const session = getSessionByDayNo(eventId, dayNo);
+    const roundOffset = session.roundOffset;
+    const nowIso = new Date().toISOString();
+
+    // 1. Upsert all Traveller rows (board_results) into Supabase.
+    // Note: Fair-Play RLS on board_results strictly hides any row whose round is NOT 'completed'!
+    const brRows: Record<string, unknown>[] = [];
+    for (const t of parsed.travellers) {
+      const nsPairId = pairIdByNo.get(t.nsPairNo);
+      const ewPairId = pairIdByNo.get(t.ewPairNo);
+      if (!nsPairId || !ewPairId) continue;
+
+      const overallRoundNo = roundOffset + t.localRound;
+      const roundObj = roundByNo.get(overallRoundNo);
+      if (!roundObj) continue;
+
+      brRows.push({
+        event_id: eventId,
+        round_id: roundObj.id,
+        day_no: dayNo,
+        board_no: t.boardNo,
+        ns_pair_id: nsPairId,
+        ew_pair_id: ewPairId,
+        contract: t.contract,
+        declarer: t.declarer,
+        lead_card: t.leadCard,
+        ns_score: t.nsScore,
+        mp_ns: t.mpNs,
+        mp_ew: t.mpEw,
+        pct_ns: t.pctNs,
+        pct_ew: t.pctEw,
+        neuberg_top: t.neubergTop,
+      });
+    }
+
+    for (let i = 0; i < brRows.length; i += 250) {
+      const chunk = brRows.slice(i, i + 250);
+      const up = await supabase
+        .from("board_results")
+        .upsert(chunk, { onConflict: "event_id,day_no,board_no,ns_pair_id,ew_pair_id" });
+      if (up.error) throw new Error(up.error.message);
+    }
+
+    // 2. Update Round statuses & finalize round_scores for completed rounds
+    const completedRoundLabels: string[] = [];
+    const inProgressRoundLabels: string[] = [];
+    const rsRowsAll: Record<string, unknown>[] = [];
+
+    for (const summary of parsed.roundSummaries) {
+      const overallRoundNo = roundOffset + summary.localRound;
+      const roundObj = roundByNo.get(overallRoundNo);
+      if (!roundObj) continue;
+
+      if (summary.isComplete) {
+        completedRoundLabels.push(roundObj.label);
+
+        for (const ps of summary.pairScores) {
+          const pairId = pairIdByNo.get(ps.pairNo);
+          if (!pairId) continue;
+          rsRowsAll.push({
+            round_id: roundObj.id,
+            pair_id: pairId,
+            score: ps.pctScore,
+            secondary_score: ps.totalMp,
+            adjustment: 0,
+            rank_in_round: ps.rankInRound,
+            note: "",
+            updated_at: nowIso,
+          });
+        }
+
+        if (autoComplete || roundObj.status === "completed") {
+          const upd = await supabase
+            .from("rounds")
+            .update({
+              status: "completed",
+              source_format: "bridgemate_bws",
+              imported_at: nowIso,
+            })
+            .eq("id", roundObj.id);
+          if (upd.error) throw new Error(upd.error.message);
+        }
+      } else if (summary.receivedCount > 0) {
+        inProgressRoundLabels.push(
+          `${roundObj.label} (${summary.receivedCount}/${summary.expectedCount})`
+        );
+        // Only promote scheduled -> in_progress (never downgrade an already completed round)
+        if (roundObj.status === "scheduled") {
+          const upd = await supabase
+            .from("rounds")
+            .update({
+              status: "in_progress",
+              source_format: "bridgemate_bws",
+              imported_at: nowIso,
+            })
+            .eq("id", roundObj.id);
+          if (upd.error) throw new Error(upd.error.message);
+        }
+      }
+    }
+
+    if (rsRowsAll.length > 0) {
+      const upRs = await supabase
+        .from("round_scores")
+        .upsert(rsRowsAll, { onConflict: "round_id,pair_id" });
+      if (upRs.error) throw new Error(upRs.error.message);
+    }
+
+    // 3. Log sync (skip noisy log on background auto-sync if requested and nothing new completed)
+    if (!skipIfSameCount || completedRoundLabels.length > 0 || authedViaCookie) {
+      await supabase.from("import_logs").insert({
+        event_id: eventId,
+        round_id: null,
+        source_type: authedViaToken ? "bridgemate_bws_auto" : "bridgemate_bws_manual",
+        filename: file.name.slice(0, 180),
+        rows_imported: brRows.length,
+        summary: `Bridgemate .bws ${session.shortLabel}: ${brRows.length} hasil meja (${parsed.uniqueBoards} papan) • Selesai: ${completedRoundLabels.length} ronde • Live: ${inProgressRoundLabels.length} ronde`,
+      });
+    }
+
+    await supabase
+      .from("events")
+      .update({ updated_at: nowIso })
+      .eq("id", eventId);
+
+    const parts: string[] = [
+      `${brRows.length} hasil meja (${parsed.uniqueBoards} papan) dari ${file.name} tersinkron ke ${session.shortLabel}`,
+    ];
+    if (completedRoundLabels.length > 0) {
+      parts.push(`Ronde selesai & ranking diperbarui: ${completedRoundLabels.join(", ")}`);
+    }
+    if (inProgressRoundLabels.length > 0) {
+      parts.push(`Ronde live (Fair-Play terkunci): ${inProgressRoundLabels.join(", ")}`);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      eventId,
+      dayNo,
+      sessionName: parsed.sessionName,
+      tables: parsed.sectionTables,
+      rowsImported: brRows.length,
+      uniqueBoards: parsed.uniqueBoards,
+      completedRounds: completedRoundLabels,
+      inProgressRounds: inProgressRoundLabels,
+      message: `${parts.join(". ")}.`,
+    });
+  } catch (err) {
+    console.error("POST /api/import/bws error:", err);
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Gagal memproses file Bridgemate (.bws)",
+      },
+      { status: 500 }
+    );
+  }
+}

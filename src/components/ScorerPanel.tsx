@@ -271,7 +271,7 @@ function ScoreImportSection({
   );
   const [selectedSessionDayNo, setSelectedSessionDayNo] = useState<number>(2);
   const [rankMode, setRankMode] = useState<"auto" | "cumulative_session" | "single_round">("auto");
-  const [uploadingPillar, setUploadingPillar] = useState<"" | "ranks" | "travellers" | "hands">("");
+  const [uploadingPillar, setUploadingPillar] = useState<"" | "ranks" | "travellers" | "hands" | "bws">("");
 
   // Editable grid rows (used for both Manual AND Preview/Edit of imported data)
   const [rows, setRows] = useState<EditableScoreRow[]>([]);
@@ -466,6 +466,38 @@ function ScoreImportSection({
       }
     } catch {
       setError("Gagal menghubungi server saat upload Hand Record.");
+    } finally {
+      setUploadingPillar("");
+      e.target.value = "";
+    }
+  };
+
+  const handleUploadBws = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPillar("bws");
+    setError("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("eventId", event.id);
+      fd.append("dayNo", String(selectedSessionDayNo));
+      fd.append("autoCompleteRounds", "1");
+
+      const res = await fetch("/api/import/bws", {
+        method: "POST",
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Gagal memproses file Bridgemate (.bws).");
+      } else {
+        await onDataMutated(
+          json.message || "File Bridgemate (.bws) berhasil disinkronkan!"
+        );
+      }
+    } catch {
+      setError("Gagal menghubungi server saat upload Bridgemate (.bws).");
     } finally {
       setUploadingPillar("");
       e.target.value = "";
@@ -852,6 +884,40 @@ function ScoreImportSection({
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            {/* Direct Bridgemate .bws Sync Banner (Ranks + Travellers sekaligus!) */}
+            <div className="flex flex-col justify-between gap-3 rounded-xl border-2 border-indigo-500/30 bg-indigo-50/60 p-4 sm:flex-row sm:items-center">
+              <div className="min-w-0">
+                <span className="inline-block rounded bg-indigo-700 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                  BRIDGEMATE DIRECT • .BWS
+                </span>
+                <h4 className="mt-1 text-sm font-bold text-indigo-950">
+                  Sync Langsung dari File Bridgemate (.bws) — Ranks + Travellers Sekaligus
+                </h4>
+                <p className="mt-0.5 text-[11px] text-slate-700">
+                  Target Sesi aktif:{" "}
+                  <strong className="text-indigo-900">
+                    {sessions.find((s) => s.dayNo === selectedSessionDayNo)?.shortLabel}
+                  </strong>
+                  . Menghitung skor &amp; Matchpoints WBF (Neuberg) otomatis dari{" "}
+                  <code className="font-mono">ReceivedData</code>. Ronde yang masih
+                  berjalan otomatis dikunci (Fair-Play) dan terbuka otomatis saat
+                  semua meja selesai.
+                </p>
+              </div>
+              <label className="shrink-0 cursor-pointer rounded-xl bg-indigo-700 px-4 py-2.5 text-center text-xs font-bold text-white shadow-xs transition hover:bg-indigo-800">
+                {uploadingPillar === "bws"
+                  ? "Menyinkronkan .bws..."
+                  : "Upload Bridgemate (.bws)"}
+                <input
+                  type="file"
+                  accept=".bws,.mdb"
+                  onChange={handleUploadBws}
+                  disabled={uploadingPillar !== ""}
+                  className="hidden"
+                />
+              </label>
             </div>
 
             {/* 3-Pillar Upload Cards */}

@@ -14,6 +14,7 @@
 .env
 .env*.local
 !.env.example
+scripts/bws-sync/sync-secret.txt
 
 # Debug & OS
 npm-debug.log*
