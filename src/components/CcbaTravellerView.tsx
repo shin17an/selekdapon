@@ -425,38 +425,48 @@ export default function CcbaTravellerView({
               </div>
 
               {travellerRows.length > 0 && (
-                <div className="rounded-lg border border-[#c9d7e8] bg-white p-3.5 shadow-2xs">
+                <div className="min-w-0 overflow-hidden rounded-lg border border-[#c9d7e8] bg-white p-3.5 shadow-2xs">
                   <div className="mb-2 text-[11px] font-bold tracking-wide text-[#16447a] uppercase">
                     Susunan Pasangan Meja (Board {activeBoardNo})
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                     {travellerRows.map((row) => {
                       const ns = pairByNo.get(row.ns_pair_no);
                       const ew = pairByNo.get(row.ew_pair_no);
+                      const dispNsNo =
+                        activeSession.dayNo >= 3 && ns?.rr2_pair_no
+                          ? ns.rr2_pair_no
+                          : row.ns_pair_no;
+                      const dispEwNo =
+                        activeSession.dayNo >= 3 && ew?.rr2_pair_no
+                          ? ew.rr2_pair_no
+                          : row.ew_pair_no;
                       return (
                         <div
                           key={row.id}
-                          className="rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-[11px]"
+                          className="min-w-0 overflow-hidden rounded border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-[11px]"
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center justify-between gap-2">
                             <button
                               onClick={() => onSelectPair(row.ns_pair_no)}
-                              className="truncate font-semibold text-[#16447a] hover:underline"
+                              className="min-w-0 flex-1 truncate text-left font-semibold text-[#16447a] hover:underline"
+                              title={`NS #${dispNsNo} ${ns?.player1 ?? ""} / ${ns?.player2 ?? ""}`}
                             >
-                              NS #{row.ns_pair_no} {ns?.player1} / {ns?.player2}
+                              NS #{dispNsNo} {ns?.player1} / {ns?.player2}
                             </button>
-                            <span className="shrink-0 font-mono font-bold text-emerald-700">
+                            <span className="shrink-0 font-mono font-bold text-emerald-700 tabular-nums">
                               {row.mp_ns} MP
                             </span>
                           </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-2">
+                          <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
                             <button
                               onClick={() => onSelectPair(row.ew_pair_no)}
-                              className="truncate text-slate-600 hover:text-[#16447a] hover:underline"
+                              className="min-w-0 flex-1 truncate text-left text-slate-600 hover:text-[#16447a] hover:underline"
+                              title={`EW #${dispEwNo} ${ew?.player1 ?? ""} / ${ew?.player2 ?? ""}`}
                             >
-                              EW #{row.ew_pair_no} {ew?.player1} / {ew?.player2}
+                              EW #{dispEwNo} {ew?.player1} / {ew?.player2}
                             </button>
-                            <span className="shrink-0 font-mono font-semibold text-slate-700">
+                            <span className="shrink-0 font-mono font-semibold text-slate-700 tabular-nums">
                               {row.mp_ew} MP
                             </span>
                           </div>
