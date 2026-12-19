@@ -27,8 +27,10 @@ export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
 
   const visibleRounds = useMemo(() => {
     if (filterRr === "completed") {
-      const done = rounds.filter((r) => r.status === "completed");
-      return done.length > 0 ? done : rounds.slice(0, 8);
+      const active = rounds.filter(
+        (r) => r.status === "completed" || r.status === "in_progress"
+      );
+      return active.length > 0 ? active : rounds.slice(0, 8);
     }
     return rounds.filter((r) => r.rr_number === filterRr);
   }, [rounds, filterRr]);
@@ -91,107 +93,128 @@ export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
       </div>
 
       <div className="overflow-hidden rounded-lg border border-[#c9d7e8] bg-white shadow-2xs">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-xs">
+        <div className="border-b border-slate-200 bg-[#f7fafd] px-3 py-1.5 text-[10px] font-medium text-slate-500 sm:hidden">
+          Geser kolom skor ke kiri / kanan untuk melihat semua ronde &amp; total →
+        </div>
+        <div className="w-full overflow-x-auto">
+          <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
             <thead>
-              <tr className="border-b border-[#b9cde4] bg-[#16447a] text-[11px] font-bold text-white uppercase">
-                <th className="sticky left-0 z-20 min-w-36 max-w-44 border-r border-[#2d62a3] bg-[#16447a] px-2.5 py-2.5 text-left sm:min-w-56 sm:max-w-none sm:px-3">
+              <tr className="bg-[#16447a] text-[11px] font-bold text-white uppercase">
+                <th className="sticky left-0 z-20 w-[142px] min-w-[142px] max-w-[142px] border-r border-b border-[#2d62a3] bg-[#16447a] px-2 py-2.5 text-left shadow-[3px_0_6px_-2px_rgba(15,23,42,0.22)] sm:w-[235px] sm:min-w-[235px] sm:max-w-[235px] sm:px-3">
                   Rank • Pasangan
                 </th>
-                {visibleRounds.map((rd) => (
-                  <th
-                    key={rd.id}
-                    className="min-w-20 px-2 py-2 text-center font-mono"
-                  >
-                    <div>{rd.label}</div>
-                    <div className="text-[9px] font-normal text-blue-200">
-                      B{rd.board_start}–{rd.board_end}
-                    </div>
-                  </th>
-                ))}
-                <th className="min-w-24 border-l border-[#2d62a3] bg-[#0f335d] px-3 py-2 text-right">
+                {visibleRounds.map((rd) => {
+                  const isLive = rd.status === "in_progress";
+                  return (
+                    <th
+                      key={rd.id}
+                      className={`w-[78px] min-w-[78px] border-b border-[#2d62a3] px-1.5 py-2 text-center font-mono sm:w-[86px] sm:min-w-[86px] sm:px-2 ${
+                        isLive ? "bg-emerald-800/90 text-emerald-100" : ""
+                      }`}
+                    >
+                      <div className="inline-flex items-center justify-center gap-1">
+                        {isLive && (
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                        )}
+                        {rd.label}
+                      </div>
+                      <div className="text-[9px] font-normal text-blue-200">
+                        B{rd.board_start}–{rd.board_end}
+                      </div>
+                    </th>
+                  );
+                })}
+                <th className="w-[88px] min-w-[88px] border-b border-l border-[#2d62a3] bg-[#0f335d] px-2.5 py-2 text-right sm:w-[98px] sm:min-w-[98px] sm:px-3">
                   Total / %
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200/80">
-              {standings.map((row, idx) => (
-                <tr
-                  key={row.pair.id}
-                  className={idx % 2 === 0 ? "bg-white" : "bg-slate-50/70"}
-                >
-                  <td
-                    onClick={() => onSelectPair(row.pair.pair_no)}
-                    className="sticky left-0 z-10 cursor-pointer border-r border-slate-200 bg-inherit px-3 py-2 hover:bg-[#dceafc]"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#e9f1fb] font-mono text-[10px] font-bold text-[#16447a]">
-                        {row.rank}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-slate-900">
-                          #
-                          {useRr2Numbers && row.pair.rr2_pair_no
-                            ? row.pair.rr2_pair_no
-                            : row.pair.pair_no}{" "}
-                          {row.pair.player1} / {row.pair.player2}
+            <tbody>
+              {standings.map((row, idx) => {
+                const isEven = idx % 2 === 0;
+                const rowSolidBg = isEven ? "bg-white" : "bg-[#f8fafc]";
+                const dispNo =
+                  useRr2Numbers && row.pair.rr2_pair_no
+                    ? row.pair.rr2_pair_no
+                    : row.pair.pair_no;
+                return (
+                  <tr key={row.pair.id} className={rowSolidBg}>
+                    <td
+                      onClick={() => onSelectPair(row.pair.pair_no)}
+                      className={`sticky left-0 z-10 w-[142px] min-w-[142px] max-w-[142px] cursor-pointer border-r border-b border-slate-200 px-2 py-2 shadow-[3px_0_6px_-2px_rgba(15,23,42,0.12)] hover:bg-[#dceafc] sm:w-[235px] sm:min-w-[235px] sm:max-w-[235px] sm:px-3 ${rowSolidBg}`}
+                      title={`#${dispNo} ${row.pair.player1} & ${row.pair.player2}`}
+                    >
+                      <div className="flex w-[124px] items-center gap-1.5 overflow-hidden sm:w-[210px] sm:gap-2">
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#e9f1fb] font-mono text-[10px] font-bold text-[#16447a]">
+                          {row.rank}
+                        </span>
+                        <div className="min-w-0 flex-1 overflow-hidden leading-tight">
+                          <div className="truncate text-[11px] font-semibold text-slate-900 sm:text-xs">
+                            <span className="font-mono font-bold text-[#16447a]">
+                              #{dispNo}
+                            </span>{" "}
+                            {row.pair.player1}
+                          </div>
+                          <div className="truncate text-[10px] text-slate-500 sm:text-[11px]">
+                            {row.pair.player2}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </td>
+                    </td>
 
-                  {visibleRounds.map((rd) => {
-                    const res = row.roundMap[rd.round_no];
-                    const opp = oppLookup.get(`${row.pair.id}:${rd.round_no}`);
-                    const mp = res?.secondary_score;
-                    const pct = res?.net_score;
-                    const tone =
-                      pct === undefined
-                        ? "text-slate-300"
-                        : pct >= 58
-                          ? "bg-emerald-50/80 text-emerald-900"
-                          : pct <= 42
-                            ? "bg-rose-50/70 text-rose-800"
-                            : "text-slate-800";
+                    {visibleRounds.map((rd) => {
+                      const res = row.roundMap[rd.round_no];
+                      const opp = oppLookup.get(`${row.pair.id}:${rd.round_no}`);
+                      const mp = res?.secondary_score;
+                      const pct = res?.net_score;
+                      const tone =
+                        pct === undefined
+                          ? "text-slate-300"
+                          : pct >= 58
+                            ? "bg-emerald-50 text-emerald-900"
+                            : pct <= 42
+                              ? "bg-rose-50 text-rose-800"
+                              : "text-slate-800";
 
-                    return (
-                      <td
-                        key={rd.id}
-                        className={`border-r border-slate-100 px-2 py-1.5 text-center font-mono tabular-nums ${tone}`}
-                      >
-                        {res ? (
-                          <div>
-                            <div className="font-bold">
-                              {mp !== null && mp !== undefined
-                                ? `${mp}`
-                                : pct?.toFixed(1)}
-                              <span className="ml-0.5 text-[10px] font-normal opacity-75">
-                                ({pct?.toFixed(0)}%)
-                              </span>
-                            </div>
-                            {opp && (
-                              <div className="text-[9px] text-slate-500">
-                                {opp.dir} v#{opp.oppNo}
+                      return (
+                        <td
+                          key={rd.id}
+                          className={`border-r border-b border-slate-100 px-1.5 py-1.5 text-center font-mono whitespace-nowrap tabular-nums sm:px-2 ${tone}`}
+                        >
+                          {res ? (
+                            <div>
+                              <div className="font-bold">
+                                {mp !== null && mp !== undefined
+                                  ? `${mp}`
+                                  : pct?.toFixed(1)}
+                                <span className="ml-0.5 text-[10px] font-normal opacity-75">
+                                  ({pct?.toFixed(0)}%)
+                                </span>
                               </div>
-                            )}
-                          </div>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                    );
-                  })}
+                              {opp && (
+                                <div className="text-[9px] text-slate-500">
+                                  {opp.dir} v#{opp.oppNo}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      );
+                    })}
 
-                  <td className="border-l border-slate-200 bg-[#edf4fc] px-3 py-2 text-right font-mono tabular-nums">
-                    <div className="font-extrabold text-[#102f54]">
-                      {row.totalScore.toFixed(2)}%
-                    </div>
-                    <div className="text-[10px] text-slate-600">
-                      {row.secondaryTotal} / {row.maxMp}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    <td className="border-b border-l border-slate-200 bg-[#edf4fc] px-2.5 py-2 text-right font-mono whitespace-nowrap tabular-nums sm:px-3">
+                      <div className="font-extrabold text-[#102f54]">
+                        {row.totalScore.toFixed(2)}%
+                      </div>
+                      <div className="text-[10px] text-slate-600">
+                        {row.secondaryTotal} / {row.maxMp}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
