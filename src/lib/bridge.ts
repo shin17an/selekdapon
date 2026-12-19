@@ -200,6 +200,87 @@ export function bergerRoundRobin(
   return [...rr1, ...rr2];
 }
 
+/**
+ * Exact Complete Howell Movement used by Jeff Smith PairsScorer & Bridgemate:
+ * - 12 pairs (6 tables, 11 rounds/RR, stationary pair #12 at Table 1 with arrow-switch on R4..R9)
+ * - 10 pairs (5 tables, 9 rounds/RR, stationary pair #10 at Table 5)
+ * Falls back to Berger Round Robin for any other pair count.
+ */
+export function howellRoundRobin(
+  pairNumbers: number[],
+  doubleRr = true
+): BergerRound[] {
+  const n = pairNumbers.length;
+  const sorted = [...pairNumbers].sort((a, b) => a - b);
+
+  const buildSingleRr = (rr: number, overallOffset: number): BergerRound[] => {
+    if (n === 12) {
+      // 12-Pair 6-Table Complete Howell (Jeff Smith PairsScorer 8.1.4)
+      const p = (idx1Based: number) => sorted[idx1Based - 1];
+      const cyc = (base: number, d: number) => p(((base - 1 + d) % 11) + 1);
+      const rounds: BergerRound[] = [];
+      for (let r = 1; r <= 11; r++) {
+        const d = r - 1;
+        const movingT1 = cyc(1, d);
+        const stationary = p(12);
+        const t1ArrowSwitch = r >= 4 && r <= 9;
+        rounds.push({
+          rr,
+          roundInRr: r,
+          overallRound: overallOffset + r,
+          matches: [
+            {
+              table: 1,
+              ns: t1ArrowSwitch ? movingT1 : stationary,
+              ew: t1ArrowSwitch ? stationary : movingT1,
+            },
+            { table: 2, ns: cyc(6, d), ew: cyc(9, d) },
+            { table: 3, ns: cyc(5, d), ew: cyc(3, d) },
+            { table: 4, ns: cyc(10, d), ew: cyc(11, d) },
+            { table: 5, ns: cyc(4, d), ew: cyc(8, d) },
+            { table: 6, ns: cyc(2, d), ew: cyc(7, d) },
+          ],
+        });
+      }
+      return rounds;
+    }
+
+    if (n === 10) {
+      // 10-Pair 5-Table Complete Howell (Jeff Smith PairsScorer 8.1.4)
+      const p = (idx1Based: number) => sorted[idx1Based - 1];
+      const cyc = (base: number, d: number) => p(((base - 1 + d) % 9) + 1);
+      const rounds: BergerRound[] = [];
+      for (let r = 1; r <= 9; r++) {
+        const d = r - 1;
+        rounds.push({
+          rr,
+          roundInRr: r,
+          overallRound: overallOffset + r,
+          matches: [
+            { table: 1, ns: cyc(7, d), ew: cyc(3, d) },
+            { table: 2, ns: cyc(5, d), ew: cyc(2, d) },
+            { table: 3, ns: cyc(9, d), ew: cyc(8, d) },
+            { table: 4, ns: cyc(4, d), ew: cyc(6, d) },
+            { table: 5, ns: p(10), ew: cyc(1, d) },
+          ],
+        });
+      }
+      return rounds;
+    }
+
+    return bergerRoundRobin(sorted, false).map((rd) => ({
+      ...rd,
+      rr,
+      overallRound: overallOffset + rd.roundInRr,
+    }));
+  };
+
+  const rr1 = buildSingleRr(1, 0);
+  if (!doubleRr) return rr1;
+  const rr2 = buildSingleRr(2, rr1.length);
+  return [...rr1, ...rr2];
+}
+
 type UnrankedStanding = Omit<
   StandingRow,
   "rank" | "isTied" | "prevRank" | "rankDelta" | "isQualifying"

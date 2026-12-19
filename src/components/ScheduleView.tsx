@@ -11,7 +11,7 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import { bergerRoundRobin } from "@/lib/bridge";
+import { howellRoundRobin } from "@/lib/bridge";
 import type { EventDashboardData, RoundRow } from "@/lib/types";
 
 interface Props {
@@ -76,16 +76,14 @@ export default function ScheduleView({
     const rr2Nos = activePairs
       .map((p) => p.rr2_pair_no ?? p.pair_no)
       .sort((a, b) => a - b);
-    const rr1Only = bergerRoundRobin(rr1Nos, false);
+    const rr1Only = howellRoundRobin(rr1Nos, false);
     if (event.rr_count < 2) return rr1Only;
-    // Generate RR2 Berger pairings using RR2 pair numbers (1..N)
-    const rr2Full = bergerRoundRobin(rr2Nos, true);
-    const rr2Only = rr2Full
-      .filter((r) => r.rr === 2)
-      .map((r, idx) => ({
-        ...r,
-        overallRound: rr1Only.length + idx + 1,
-      }));
+    // Generate RR2 Complete Howell pairings using RR2 pair numbers (1..N)
+    const rr2Only = howellRoundRobin(rr2Nos, false).map((r, idx) => ({
+      ...r,
+      rr: 2,
+      overallRound: rr1Only.length + idx + 1,
+    }));
     return [...rr1Only, ...rr2Only];
   }, [pairs, event.rr_count]);
 
@@ -133,17 +131,17 @@ export default function ScheduleView({
           }`}
         >
           <Table2 className="h-4 w-4" />
-          {showBerger ? "Sembunyikan Referensi Meja Berger" : "Lihat Referensi Meja (Berger 2 RR)"}
+          {showBerger ? "Sembunyikan Referensi Meja Howell" : "Lihat Referensi Meja (Howell 2 RR)"}
         </button>
       </div>
 
       {showBerger && (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
           <p className="text-xs font-semibold text-emerald-900">
-            Referensi Pertemuan Berger Table ({pairs.filter((p) => p.is_active).length} Pasangan • 2 RR)
+            Referensi Pertemuan Howell Movement ({pairs.filter((p) => p.is_active).length} Pasangan • 2 RR)
           </p>
           <p className="mt-0.5 text-xs text-emerald-800/80">
-            Dapat digunakan sebagai acuan nomor meja NS vs EW di Bridgemate / Jeff Smith. Klik ronde di bawah untuk melihat pertemuan meja spesifik ronde tersebut.
+            Sesuai movement resmi Bridgemate / Jeff Smith PairsScorer. Klik ronde di bawah untuk melihat daftar meja NS vs EW secara lengkap.
           </p>
         </div>
       )}
@@ -241,16 +239,16 @@ export default function ScheduleView({
       {/* Round Detail Modal */}
       {selectedRound && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2.5 backdrop-blur-xs sm:p-4"
           onClick={() => setSelectedRound(null)}
         >
           <div
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
+            className="max-h-[90vh] w-full max-w-2xl overflow-x-hidden overflow-y-auto rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sticky top-0 z-10 flex items-start justify-between border-b border-slate-200 bg-white px-6 py-4">
-              <div>
-                <div className="flex items-center gap-2">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 sm:py-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <span className="rounded-lg bg-emerald-100 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-900">
                     Ronde #{selectedRound.round_no} • {selectedRound.label}
                   </span>
@@ -258,7 +256,7 @@ export default function ScheduleView({
                     Papan {selectedRound.board_start}–{selectedRound.board_end}
                   </span>
                 </div>
-                <h3 className="mt-1.5 text-lg font-bold text-slate-900">
+                <h3 className="mt-1.5 text-base font-bold text-slate-900 sm:text-lg">
                   {selectedRound.day_name}, {selectedRound.start_time} –{" "}
                   {selectedRound.end_time}
                 </h3>
@@ -268,7 +266,7 @@ export default function ScheduleView({
                   </p>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                 {isAdmin && (
                   <button
                     onClick={() => {
@@ -276,10 +274,11 @@ export default function ScheduleView({
                       setSelectedRound(null);
                       onJumpToScoreRound(id);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 sm:px-3"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
-                    Input / Edit Skor
+                    <span className="hidden sm:inline">Input / Edit Skor</span>
+                    <span className="sm:hidden">Edit</span>
                   </button>
                 )}
                 <button
@@ -291,9 +290,9 @@ export default function ScheduleView({
               </div>
             </div>
 
-            <div className="space-y-5 p-6">
+            <div className="space-y-5 p-4 sm:p-6">
               {/* Round Results */}
-              <div>
+              <div className="min-w-0">
                 <h4 className="mb-2 text-xs font-bold tracking-wider text-slate-500 uppercase">
                   Hasil Skor Ronde ({event.scoring_unit})
                 </h4>
@@ -303,73 +302,77 @@ export default function ScheduleView({
                   </div>
                 ) : (
                   <div className="overflow-hidden rounded-xl border border-slate-200">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-slate-500 uppercase">
-                        <tr>
-                          <th className="px-3 py-2 text-center">#</th>
-                          <th className="px-3 py-2 text-center">No</th>
-                          <th className="px-3 py-2">Pasangan</th>
-                          <th className="px-3 py-2 text-right">
-                            {event.scoring_unit}
-                          </th>
-                          {event.secondary_unit && (
-                            <th className="px-3 py-2 text-right">
-                              {event.secondary_unit}
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[420px] text-left text-xs">
+                        <thead className="bg-slate-50 text-slate-500 uppercase">
+                          <tr>
+                            <th className="w-9 px-2 py-2 text-center">#</th>
+                            <th className="w-10 px-2 py-2 text-center">No</th>
+                            <th className="px-2.5 py-2">Pasangan</th>
+                            <th className="whitespace-nowrap px-2.5 py-2 text-right">
+                              {event.scoring_unit}
                             </th>
-                          )}
-                          <th className="px-3 py-2">Catatan</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {selectedRoundScores.map((s, idx) => (
-                          <tr key={s.id} className="hover:bg-slate-50">
-                            <td className="px-3 py-2 text-center font-mono font-bold text-slate-500">
-                              {idx + 1}
-                            </td>
-                            <td className="px-3 py-2 text-center font-mono font-semibold text-slate-700">
-                              {selectedRound.rr_number === 2 &&
-                              s.pair?.rr2_pair_no
-                                ? s.pair.rr2_pair_no
-                                : (s.pair?.pair_no ?? "?")}
-                            </td>
-                            <td className="px-3 py-2 font-medium text-slate-900">
-                              {s.pair
-                                ? `${s.pair.player1} & ${s.pair.player2}`
-                                : `Pair #${s.pair_id}`}
-                            </td>
-                            <td className="px-3 py-2 text-right font-mono font-bold text-emerald-900 tabular-nums">
-                              {s.net.toFixed(2)}
-                              {event.scoring_unit === "MP%" ? "%" : ""}
-                            </td>
                             {event.secondary_unit && (
-                              <td className="px-3 py-2 text-right font-mono text-slate-600 tabular-nums">
-                                {s.secondary_score !== null
-                                  ? s.secondary_score.toFixed(2)
-                                  : "—"}
-                              </td>
+                              <th className="whitespace-nowrap px-2.5 py-2 text-right">
+                                {event.secondary_unit}
+                              </th>
                             )}
-                            <td className="px-3 py-2 text-slate-500">
-                              {s.note}
-                            </td>
+                            <th className="hidden px-2.5 py-2 sm:table-cell">
+                              Catatan
+                            </th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {selectedRoundScores.map((s, idx) => (
+                            <tr key={s.id} className="hover:bg-slate-50">
+                              <td className="px-2 py-2 text-center font-mono font-bold text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="px-2 py-2 text-center font-mono font-semibold text-slate-700">
+                                {selectedRound.rr_number === 2 &&
+                                s.pair?.rr2_pair_no
+                                  ? s.pair.rr2_pair_no
+                                  : (s.pair?.pair_no ?? "?")}
+                              </td>
+                              <td className="px-2.5 py-2 font-medium text-slate-900">
+                                {s.pair
+                                  ? `${s.pair.player1} & ${s.pair.player2}`
+                                  : `Pair #${s.pair_id}`}
+                              </td>
+                              <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono font-bold text-emerald-900 tabular-nums">
+                                {s.net.toFixed(2)}
+                                {event.scoring_unit === "MP%" ? "%" : ""}
+                              </td>
+                              {event.secondary_unit && (
+                                <td className="whitespace-nowrap px-2.5 py-2 text-right font-mono text-slate-600 tabular-nums">
+                                  {s.secondary_score !== null
+                                    ? s.secondary_score.toFixed(2)
+                                    : "—"}
+                                </td>
+                              )}
+                              <td className="hidden px-2.5 py-2 text-slate-500 sm:table-cell">
+                                {s.note}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* Berger Table pairing reference */}
+              {/* Howell Movement pairing reference */}
               {selectedBergerRound && (
-                <div>
+                <div className="min-w-0">
                   <h4 className="mb-2 text-xs font-bold tracking-wider text-slate-500 uppercase">
-                    Referensi Pertemuan Meja (Berger Table —{" "}
+                    Referensi Pertemuan Meja (Howell Movement —{" "}
                     {selectedRound.rr_number === 2
                       ? "Nomor Pasangan RR2"
                       : "Nomor Pasangan RR1"}
                     )
                   </h4>
-                  <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                     {selectedBergerRound.matches.map((m) => {
                       const activePairLookup =
                         selectedRound.rr_number === 2 ? pairByRr2No : pairByNo;
@@ -384,27 +387,38 @@ export default function ScheduleView({
                       return (
                         <div
                           key={m.table}
-                          className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs"
+                          className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs"
                         >
-                          <div className="font-mono font-bold text-emerald-800">
+                          <div className="font-mono text-[11px] font-bold text-emerald-800">
                             Meja {m.table}
                           </div>
-                          <div className="mt-1 flex items-center justify-between gap-2 text-slate-700">
-                            <span
-                              className="min-w-0 truncate"
-                              title={pNs ? `${pNs.player1} & ${pNs.player2}` : ""}
+                          <div className="mt-1.5 space-y-1">
+                            <div
+                              className="flex min-w-0 items-center gap-1.5"
+                              title={
+                                pNs ? `NS #${m.ns} ${pNs.player1} & ${pNs.player2}` : ""
+                              }
                             >
-                              <strong className="font-mono">NS #{m.ns}</strong>{" "}
-                              {pNs ? pNs.player1 : ""}
-                            </span>
-                            <span className="shrink-0 text-slate-400">vs</span>
-                            <span
-                              className="min-w-0 truncate text-right"
-                              title={pEw ? `${pEw.player1} & ${pEw.player2}` : ""}
+                              <span className="shrink-0 rounded bg-[#e9f1fb] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#16447a]">
+                                NS #{m.ns}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-slate-800">
+                                {pNs ? `${pNs.player1} / ${pNs.player2}` : "BYE"}
+                              </span>
+                            </div>
+                            <div
+                              className="flex min-w-0 items-center gap-1.5"
+                              title={
+                                pEw ? `EW #${m.ew} ${pEw.player1} & ${pEw.player2}` : ""
+                              }
                             >
-                              <strong className="font-mono">EW #{m.ew}</strong>{" "}
-                              {pEw ? pEw.player1 : ""}
-                            </span>
+                              <span className="shrink-0 rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                                EW #{m.ew}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-[11px] text-slate-600">
+                                {pEw ? `${pEw.player1} / ${pEw.player2}` : "BYE"}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       );
