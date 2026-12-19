@@ -75,17 +75,23 @@ async function recalculateBoardAndRound(params: {
       row.contract,
       row.declarer
     );
+    const upperContract = String(row.contract ?? "").trim().toUpperCase();
+    const isFixedAdjLabel =
+      upperContract === "ADJ" ||
+      upperContract.startsWith("ADJ ") ||
+      upperContract.startsWith("PEN");
     const isManualOverride =
       manualMpOverride && manualMpOverride.resultId === toNum(row.id);
     return {
       row,
       adjusted: parsed.adjusted,
+      isFixedAdjLabel,
       isManualOverride,
     };
   });
 
   const played = parsedEntries.filter(
-    (e) => !e.adjusted && !e.isManualOverride
+    (e) => !e.adjusted && !e.isFixedAdjLabel && !e.isManualOverride
   );
   const nPlayed = played.length;
 
@@ -96,6 +102,10 @@ async function recalculateBoardAndRound(params: {
     if (entry.isManualOverride && manualMpOverride) {
       mpNs = roundHalfUp(manualMpOverride.mpNs, 2);
       mpEw = roundHalfUp(manualMpOverride.mpEw, 2);
+    } else if (entry.isFixedAdjLabel) {
+      // Preserve previously saved fixed TD MP adjustment when another table on this board is edited
+      mpNs = roundHalfUp(toNum(entry.row.mp_ns, topMp / 2), 2);
+      mpEw = roundHalfUp(toNum(entry.row.mp_ew, topMp / 2), 2);
     } else if (entry.adjusted) {
       mpNs = roundHalfUp((entry.adjusted.nsPct / 100) * topMp, 2);
       mpEw = roundHalfUp((entry.adjusted.ewPct / 100) * topMp, 2);
@@ -271,6 +281,7 @@ export async function PATCH(
     }
 
     const body = (await request.json()) as {
+      adj_mode?: "normal" | "mp_fix" | "pct_adj";
       contract?: string;
       declarer?: string;
       lead_card?: string;
@@ -278,6 +289,8 @@ export async function PATCH(
       use_manual_score?: boolean;
       mp_ns?: number;
       mp_ew?: number;
+      pct_ns?: number;
+      pct_ew?: number;
       use_manual_mp?: boolean;
     };
 
@@ -297,6 +310,9 @@ export async function PATCH(
     }
 
     const existing = existingRes.data as BoardResultDbRow;
+    const adjMode =
+      body.adj_mode ?? (body.use_manual_mp ? "mp_fix" : "normal");
+
     const contractInput =
       body.contract !== undefined ? String(body.contract).trim() : existing.contract;
     const declarerInput =
@@ -308,37 +324,111 @@ export async function PATCH(
         ? String(body.lead_card).trim().toUpperCase().replace(/\s+/g, "")
         : existing.lead_card;
 
-    const parsed = parseCompactContractScore(
-      existing.board_no,
-      contractInput,
-      declarerInput
-    );
+    let finalContract = contractInput;
+    let finalDeclarer = declarerInput;
+    let finalNsScore = existing.ns_score;
+    let manualMpOverride: { resultId: number; mpNs: number; mpEw: number } | null =
+      null;
 
-    let finalContract = parsed.valid ? parsed.normalizedContract : contractInput;
-    let finalDeclarer = parsed.valid ? parsed.normalizedDeclarer : declarerInput;
-    let finalNsScore = parsed.nsScore;
-
-    if (body.use_manual_score && body.ns_score !== undefined) {
-      const manualScore = Number(body.ns_score);
-      if (!Number.isFinite(manualScore)) {
+    if (adjMode === "mp_fix") {
+      const mpNsVal = Number(body.mp_ns);
+      const mpEwVal = Number(body.mp_ew);
+      if (!Number.isFinite(mpNsVal) || !Number.isFinite(mpEwVal) || mpNsVal < 0 || mpEwVal < 0) {
         return NextResponse.json(
-          { error: "Nilai NS Score manual tidak valid." },
+          { error: "Nilai MP Fix NS & EW harus berupa angka >= 0." },
           { status: 400 }
         );
       }
-      finalNsScore = Math.round(manualScore);
-    } else if (!parsed.valid) {
-      return NextResponse.json(
-        {
-          error:
-            "Format kontrak tidak dikenali. Contoh valid: 4S=, 3NT+1, 4Cx-2, PASS, A+, A=, A-, 60%/40% (atau aktifkan NS Score manual).",
-        },
-        { status: 400 }
-      );
-    }
-
-    if (finalContract === "PASS" || parsed.adjusted) {
+      finalContract = contractInput || "ADJ";
+      if (!/^(ADJ|PEN|AVE|A[+=-])/i.test(finalContract)) {
+        finalContract = `ADJ (${finalContract})`;
+      }
       finalDeclarer = "";
+      finalNsScore = 0;
+      manualMpOverride = {
+        resultId: id,
+        mpNs: roundHalfUp(mpNsVal, 2),
+        mpEw: roundHalfUp(mpEwVal, 2),
+      };
+    } else if (adjMode === "pct_adj") {
+      const pctNsVal = Number(body.pct_ns);
+      const pctEwVal = Number(body.pct_ew);
+      if (
+        !Number.isFinite(pctNsVal) ||
+        !Number.isFinite(pctEwVal) ||
+        pctNsVal < 0 ||
+        pctNsVal > 100 ||
+        pctEwVal < 0 ||
+        pctEwVal > 100
+      ) {
+        return NextResponse.json(
+          { error: "Persentase TD Adjustment NS & EW harus antara 0% sampai 100%." },
+          { status: 400 }
+        );
+      }
+      const evRes = await supabase
+        .from("events")
+        .select("neuberg_top")
+        .eq("id", existing.event_id)
+        .single();
+      const topMp = toNum(evRes.data?.neuberg_top, existing.neuberg_top || 10);
+      const cleanNsPct = roundHalfUp(pctNsVal, 2);
+      const cleanEwPct = roundHalfUp(pctEwVal, 2);
+      finalContract = `${cleanNsPct}%/${cleanEwPct}%`;
+      finalDeclarer = "";
+      finalNsScore = 0;
+      manualMpOverride = {
+        resultId: id,
+        mpNs: roundHalfUp((cleanNsPct / 100) * topMp, 2),
+        mpEw: roundHalfUp((cleanEwPct / 100) * topMp, 2),
+      };
+    } else {
+      const parsed = parseCompactContractScore(
+        existing.board_no,
+        contractInput,
+        declarerInput
+      );
+
+      finalContract = parsed.valid ? parsed.normalizedContract : contractInput;
+      finalDeclarer = parsed.valid ? parsed.normalizedDeclarer : declarerInput;
+      finalNsScore = parsed.nsScore;
+
+      if (body.use_manual_score && body.ns_score !== undefined) {
+        const manualScore = Number(body.ns_score);
+        if (!Number.isFinite(manualScore)) {
+          return NextResponse.json(
+            { error: "Nilai NS Score manual tidak valid." },
+            { status: 400 }
+          );
+        }
+        finalNsScore = Math.round(manualScore);
+      } else if (!parsed.valid) {
+        return NextResponse.json(
+          {
+            error:
+              "Format kontrak tidak dikenali. Contoh valid: 4S=, 3NT+1, 4Cx-2, PASS, A+, A=, A-, 40%/40% — atau pilih mode TD Adj (MP Fix / Persen).",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (finalContract === "PASS" || parsed.adjusted) {
+        finalDeclarer = "";
+      }
+
+      if (
+        body.use_manual_mp &&
+        body.mp_ns !== undefined &&
+        body.mp_ew !== undefined &&
+        Number.isFinite(Number(body.mp_ns)) &&
+        Number.isFinite(Number(body.mp_ew))
+      ) {
+        manualMpOverride = {
+          resultId: id,
+          mpNs: roundHalfUp(Number(body.mp_ns), 2),
+          mpEw: roundHalfUp(Number(body.mp_ew), 2),
+        };
+      }
     }
 
     const updRow = await supabase
@@ -346,25 +436,12 @@ export async function PATCH(
       .update({
         contract: finalContract,
         declarer: finalDeclarer,
-        lead_card: leadCard,
+        lead_card: adjMode === "normal" ? leadCard : "",
         ns_score: finalNsScore,
       })
       .eq("id", id);
 
     if (updRow.error) throw new Error(updRow.error.message);
-
-    const manualMpOverride =
-      body.use_manual_mp &&
-      body.mp_ns !== undefined &&
-      body.mp_ew !== undefined &&
-      Number.isFinite(Number(body.mp_ns)) &&
-      Number.isFinite(Number(body.mp_ew))
-        ? {
-            resultId: id,
-            mpNs: Number(body.mp_ns),
-            mpEw: Number(body.mp_ew),
-          }
-        : null;
 
     const { recalculatedTables } = await recalculateBoardAndRound({
       eventId: existing.event_id,
@@ -380,12 +457,18 @@ export async function PATCH(
       source_type: "admin_traveller_edit",
       filename: `Board ${existing.board_no} (Sesi ${existing.day_no})`,
       rows_imported: recalculatedTables,
-      summary: `Edit skor Board ${existing.board_no}: ${existing.contract} ${existing.declarer} (${existing.ns_score}) -> ${finalContract} ${finalDeclarer} (${finalNsScore}) • Hitung ulang ${recalculatedTables} meja`,
+      summary: `Edit skor Board ${existing.board_no} (${adjMode}): ${existing.contract} ${existing.declarer} -> ${finalContract}${
+        manualMpOverride
+          ? ` [MP ${manualMpOverride.mpNs}/${manualMpOverride.mpEw}]`
+          : ` [NS ${finalNsScore}]`
+      } • Hitung ulang ${recalculatedTables} meja`,
     });
 
     return NextResponse.json({
       ok: true,
-      message: `Skor Board ${existing.board_no} diperbarui (${finalContract}${finalDeclarer ? ` oleh ${finalDeclarer}` : ""}, NS ${finalNsScore >= 0 ? `+${finalNsScore}` : finalNsScore}) dan MP ${recalculatedTables} meja + klasemen otomatis dihitung ulang.`,
+      message: manualMpOverride
+        ? `TD Adjustment Board ${existing.board_no} (${finalContract} • MP ${manualMpOverride.mpNs} / ${manualMpOverride.mpEw}) disimpan & ${recalculatedTables} meja + klasemen dihitung ulang.`
+        : `Skor Board ${existing.board_no} diperbarui (${finalContract}${finalDeclarer ? ` oleh ${finalDeclarer}` : ""}, NS ${finalNsScore >= 0 ? `+${finalNsScore}` : finalNsScore}) dan MP ${recalculatedTables} meja + klasemen otomatis dihitung ulang.`,
     });
   } catch (err) {
     console.error("PATCH /api/board-results/[resultId] error:", err);

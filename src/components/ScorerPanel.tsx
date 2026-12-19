@@ -2867,14 +2867,18 @@ function AdminLiveTravellerSection({
 
   // Inline Traveller Score Editor state
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editMode, setEditMode] = useState<"normal" | "mp_fix" | "pct_adj">(
+    "normal"
+  );
   const [editContract, setEditContract] = useState("");
   const [editDeclarer, setEditDeclarer] = useState("N");
   const [editLead, setEditLead] = useState("");
   const [useManualScore, setUseManualScore] = useState(false);
   const [editNsScore, setEditNsScore] = useState("0");
-  const [useManualMp, setUseManualMp] = useState(false);
   const [editMpNs, setEditMpNs] = useState("5");
   const [editMpEw, setEditMpEw] = useState("5");
+  const [editPctNs, setEditPctNs] = useState("50");
+  const [editPctEw, setEditPctEw] = useState("50");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState("");
 
@@ -2917,15 +2921,21 @@ function AdminLiveTravellerSection({
   );
 
   const startEditRow = (row: (typeof boardResults)[number]) => {
+    const upper = row.contract.trim().toUpperCase();
+    const isPctAdj = /^\d+(\.\d+)?%\/\d+(\.\d+)?%$/.test(upper);
+    const isMpAdj = upper === "ADJ" || upper.startsWith("ADJ ") || upper.startsWith("PEN");
+
     setEditingId(row.id);
+    setEditMode(isPctAdj ? "pct_adj" : isMpAdj ? "mp_fix" : "normal");
     setEditContract(row.contract);
     setEditDeclarer(row.declarer || "N");
     setEditLead(row.lead_card || "");
     setUseManualScore(false);
     setEditNsScore(String(row.ns_score));
-    setUseManualMp(false);
     setEditMpNs(String(row.mp_ns));
     setEditMpEw(String(row.mp_ew));
+    setEditPctNs(String(row.pct_ns));
+    setEditPctEw(String(row.pct_ew));
     setEditError("");
   };
 
@@ -2939,14 +2949,17 @@ function AdminLiveTravellerSection({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contract: editContract,
+          adj_mode: editMode,
+          contract:
+            editMode === "mp_fix" ? editContract.trim() || "ADJ" : editContract,
           declarer: editDeclarer,
           lead_card: editLead,
-          use_manual_score: useManualScore,
+          use_manual_score: editMode === "normal" && useManualScore,
           ns_score: Number(editNsScore),
-          use_manual_mp: useManualMp,
-          mp_ns: Number(editMpNs),
-          mp_ew: Number(editMpEw),
+          mp_ns: Number(editMpNs.replace(",", ".")),
+          mp_ew: Number(editMpEw.replace(",", ".")),
+          pct_ns: Number(editPctNs.replace(",", ".")),
+          pct_ew: Number(editPctEw.replace(",", ".")),
         }),
       });
       const json = (await res.json()) as { error?: string; message?: string };
@@ -3282,149 +3295,331 @@ function AdminLiveTravellerSection({
                               onSubmit={handleSaveEditedRow}
                               className="space-y-3"
                             >
-                              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                <div>
-                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                    Kontrak &amp; Hasil
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={editContract}
-                                    onChange={(e) =>
-                                      setEditContract(e.target.value)
-                                    }
-                                    placeholder="Contoh: 4S=, 3NT+1, 4Cx-2, PASS, A+"
-                                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
-                                    required
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                    Declarer (By)
-                                  </label>
-                                  <select
-                                    value={editDeclarer}
-                                    onChange={(e) =>
-                                      setEditDeclarer(e.target.value)
-                                    }
-                                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                              {/* 3-Mode Selector: Kontrak Normal | TD Adj MP Fix | TD Adj Persen (%) */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="mr-1 text-[10px] font-bold text-slate-600 uppercase">
+                                  Mode Edit:
+                                </span>
+                                {(
+                                  [
+                                    { id: "normal", label: "Skor Kontrak Normal" },
+                                    { id: "pct_adj", label: "TD Adj: Persen (%) / Penalti" },
+                                    { id: "mp_fix", label: "TD Adj: MP Fix" },
+                                  ] as const
+                                ).map((m) => (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setEditMode(m.id);
+                                      setEditError("");
+                                      if (m.id === "mp_fix" && !/^(ADJ|PEN)/i.test(editContract)) {
+                                        setEditContract("ADJ");
+                                      }
+                                    }}
+                                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                                      editMode === m.id
+                                        ? "border-indigo-700 bg-indigo-700 text-white"
+                                        : "border-slate-300 bg-white text-slate-700 hover:bg-indigo-50"
+                                    }`}
                                   >
-                                    <option value="N">N (North)</option>
-                                    <option value="S">S (South)</option>
-                                    <option value="E">E (East)</option>
-                                    <option value="W">W (West)</option>
-                                    <option value="">— (PASS / Adj)</option>
-                                  </select>
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                    Lead (Opsional)
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={editLead}
-                                    onChange={(e) => setEditLead(e.target.value)}
-                                    placeholder="Misal: HK, S2"
-                                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                    Hasil Hitung Otomatis (WBF)
-                                  </label>
-                                  <div className="mt-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs">
-                                    {liveCalcPreview.valid ? (
-                                      liveCalcPreview.adjusted ? (
-                                        <span className="font-bold text-amber-800">
-                                          Adj: {liveCalcPreview.adjusted.nsPct}% /{" "}
-                                          {liveCalcPreview.adjusted.ewPct}%
-                                        </span>
-                                      ) : (
-                                        <span
-                                          className={`font-bold ${
-                                            liveCalcPreview.nsScore > 0
-                                              ? "text-emerald-700"
-                                              : liveCalcPreview.nsScore < 0
-                                                ? "text-rose-700"
-                                                : "text-slate-700"
-                                          }`}
-                                        >
-                                          NS:{" "}
-                                          {liveCalcPreview.nsScore > 0
-                                            ? `+${liveCalcPreview.nsScore}`
-                                            : liveCalcPreview.nsScore}{" "}
-                                          ({liveCalcPreview.normalizedContract})
-                                        </span>
-                                      )
-                                    ) : (
-                                      <span className="text-rose-600">
-                                        Format kontrak belum valid
-                                      </span>
+                                    {m.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {editMode === "normal" && (
+                                <>
+                                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Kontrak &amp; Hasil
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editContract}
+                                        onChange={(e) =>
+                                          setEditContract(e.target.value)
+                                        }
+                                        placeholder="Contoh: 4S=, 3NT+1, 4Cx-2, PASS"
+                                        className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                        required
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Declarer (By)
+                                      </label>
+                                      <select
+                                        value={editDeclarer}
+                                        onChange={(e) =>
+                                          setEditDeclarer(e.target.value)
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                      >
+                                        <option value="N">N (North)</option>
+                                        <option value="S">S (South)</option>
+                                        <option value="E">E (East)</option>
+                                        <option value="W">W (West)</option>
+                                        <option value="">— (PASS / Adj)</option>
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Lead (Opsional)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editLead}
+                                        onChange={(e) =>
+                                          setEditLead(e.target.value)
+                                        }
+                                        placeholder="Misal: HK, S2"
+                                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Hasil Hitung Otomatis (WBF)
+                                      </label>
+                                      <div className="mt-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs">
+                                        {liveCalcPreview.valid ? (
+                                          liveCalcPreview.adjusted ? (
+                                            <span className="font-bold text-amber-800">
+                                              Adj: {liveCalcPreview.adjusted.nsPct}%
+                                              {" / "}
+                                              {liveCalcPreview.adjusted.ewPct}%
+                                            </span>
+                                          ) : (
+                                            <span
+                                              className={`font-bold ${
+                                                liveCalcPreview.nsScore > 0
+                                                  ? "text-emerald-700"
+                                                  : liveCalcPreview.nsScore < 0
+                                                    ? "text-rose-700"
+                                                    : "text-slate-700"
+                                              }`}
+                                            >
+                                              NS:{" "}
+                                              {liveCalcPreview.nsScore > 0
+                                                ? `+${liveCalcPreview.nsScore}`
+                                                : liveCalcPreview.nsScore}{" "}
+                                              ({liveCalcPreview.normalizedContract})
+                                            </span>
+                                          )
+                                        ) : (
+                                          <span className="text-rose-600">
+                                            Format kontrak belum valid
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-3 border-t border-amber-200/80 pt-2.5 text-[11px]">
+                                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
+                                      <input
+                                        type="checkbox"
+                                        checked={useManualScore}
+                                        onChange={(e) =>
+                                          setUseManualScore(e.target.checked)
+                                        }
+                                        className="h-3.5 w-3.5 accent-indigo-700"
+                                      />
+                                      Override NS Score Manual
+                                    </label>
+                                    {useManualScore && (
+                                      <input
+                                        type="number"
+                                        step="10"
+                                        value={editNsScore}
+                                        onChange={(e) =>
+                                          setEditNsScore(e.target.value)
+                                        }
+                                        className="w-24 rounded-lg border border-amber-400 bg-white px-2 py-1 font-mono text-xs font-bold"
+                                        placeholder="+420 / -100"
+                                      />
                                     )}
                                   </div>
-                                </div>
-                              </div>
+                                </>
+                              )}
 
-                              <div className="flex flex-wrap items-center gap-4 border-t border-amber-200/80 pt-2.5 text-[11px]">
-                                <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
-                                  <input
-                                    type="checkbox"
-                                    checked={useManualScore}
-                                    onChange={(e) =>
-                                      setUseManualScore(e.target.checked)
-                                    }
-                                    className="h-3.5 w-3.5 accent-indigo-700"
-                                  />
-                                  Override NS Score Manual
-                                </label>
-                                {useManualScore && (
-                                  <input
-                                    type="number"
-                                    value={editNsScore}
-                                    onChange={(e) =>
-                                      setEditNsScore(e.target.value)
-                                    }
-                                    className="w-24 rounded-lg border border-amber-400 bg-white px-2 py-1 font-mono text-xs font-bold"
-                                    placeholder="+420 / -100"
-                                  />
-                                )}
-
-                                <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-700">
-                                  <input
-                                    type="checkbox"
-                                    checked={useManualMp}
-                                    onChange={(e) =>
-                                      setUseManualMp(e.target.checked)
-                                    }
-                                    className="h-3.5 w-3.5 accent-indigo-700"
-                                  />
-                                  Override MP Manual (TD Adj)
-                                </label>
-                                {useManualMp && (
-                                  <div className="inline-flex items-center gap-1.5 font-mono">
-                                    <span>NS:</span>
-                                    <input
-                                      type="number"
-                                      step="0.5"
-                                      value={editMpNs}
-                                      onChange={(e) =>
-                                        setEditMpNs(e.target.value)
-                                      }
-                                      className="w-16 rounded-lg border border-amber-400 bg-white px-2 py-1 text-xs font-bold"
-                                    />
-                                    <span>EW:</span>
-                                    <input
-                                      type="number"
-                                      step="0.5"
-                                      value={editMpEw}
-                                      onChange={(e) =>
-                                        setEditMpEw(e.target.value)
-                                      }
-                                      className="w-16 rounded-lg border border-amber-400 bg-white px-2 py-1 text-xs font-bold"
-                                    />
+                              {editMode === "pct_adj" && (
+                                <div className="space-y-2.5 rounded-xl border border-amber-200 bg-white p-3">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-[10px] font-bold text-slate-500 uppercase">
+                                      Preset Cepat TD:
+                                    </span>
+                                    {[
+                                      [40, 40],
+                                      [50, 50],
+                                      [60, 40],
+                                      [40, 60],
+                                      [60, 50],
+                                      [50, 40],
+                                      [40, 50],
+                                    ].map(([nsP, ewP]) => (
+                                      <button
+                                        key={`${nsP}-${ewP}`}
+                                        type="button"
+                                        onClick={() => {
+                                          setEditPctNs(String(nsP));
+                                          setEditPctEw(String(ewP));
+                                        }}
+                                        className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-950 hover:bg-amber-100"
+                                      >
+                                        {nsP}% / {ewP}%
+                                      </button>
+                                    ))}
                                   </div>
-                                )}
-                              </div>
+
+                                  <div className="grid gap-3 sm:grid-cols-3">
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Persentase NS (%)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min={0}
+                                        max={100}
+                                        value={editPctNs}
+                                        onChange={(e) =>
+                                          setEditPctNs(e.target.value)
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                        required
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Persentase EW (%)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min={0}
+                                        max={100}
+                                        value={editPctEw}
+                                        onChange={(e) =>
+                                          setEditPctEw(e.target.value)
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                        required
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Konversi Otomatis (Top {event.neuberg_top})
+                                      </label>
+                                      <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
+                                        NS{" "}
+                                        {(
+                                          ((Number(editPctNs) || 0) / 100) *
+                                          event.neuberg_top
+                                        ).toFixed(2)}{" "}
+                                        MP • EW{" "}
+                                        {(
+                                          ((Number(editPctEw) || 0) / 100) *
+                                          event.neuberg_top
+                                        ).toFixed(2)}{" "}
+                                        MP
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500">
+                                    Meja ini otomatis dikecualikan dari pembanding
+                                    meja lain (Neuberg otomatis diterapkan ke meja
+                                    lainnya pada papan ini).
+                                  </p>
+                                </div>
+                              )}
+
+                              {editMode === "mp_fix" && (
+                                <div className="space-y-2.5 rounded-xl border border-amber-200 bg-white p-3">
+                                  <div className="grid gap-3 sm:grid-cols-4">
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Label Keterangan
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={editContract}
+                                        onChange={(e) =>
+                                          setEditContract(e.target.value)
+                                        }
+                                        placeholder="ADJ / PEN"
+                                        className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        MP Fix NS (Top {event.neuberg_top})
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min={0}
+                                        max={event.neuberg_top}
+                                        value={editMpNs}
+                                        onChange={(e) =>
+                                          setEditMpNs(e.target.value)
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                        required
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        MP Fix EW (Top {event.neuberg_top})
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min={0}
+                                        max={event.neuberg_top}
+                                        value={editMpEw}
+                                        onChange={(e) =>
+                                          setEditMpEw(e.target.value)
+                                        }
+                                        className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                        required
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                        Setara Persentase
+                                      </label>
+                                      <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
+                                        NS{" "}
+                                        {event.neuberg_top > 0
+                                          ? (
+                                              ((Number(editMpNs) || 0) /
+                                                event.neuberg_top) *
+                                              100
+                                            ).toFixed(1)
+                                          : "0.0"}
+                                        % • EW{" "}
+                                        {event.neuberg_top > 0
+                                          ? (
+                                              ((Number(editMpEw) || 0) /
+                                                event.neuberg_top) *
+                                              100
+                                            ).toFixed(1)
+                                          : "0.0"}
+                                        %
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500">
+                                    Mendukung angka desimal seperti{" "}
+                                    <code className="font-mono">3.2</code> /{" "}
+                                    <code className="font-mono">3.2</code> MP
+                                    (40%/40% dari Top 8). Meja lain pada papan ini
+                                    otomatis dihitung ulang dengan Neuberg.
+                                  </p>
+                                </div>
+                              )}
 
                               <div className="flex flex-wrap items-center justify-end gap-2">
                                 <button

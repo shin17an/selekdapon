@@ -418,7 +418,7 @@ export function parseCompactContractScore(
     };
   }
 
-  // Adjusted / artificial scores (A+, A=, A-, 60/40, 60%/40%, AVE+/AVE-)
+  // Adjusted / artificial scores (A+, A=, A-, 60/40, 60%/40%, AVE+/AVE-, ADJ, ADJ 40%/40%, PEN)
   if (raw === "A+" || raw === "AVE+" || raw === "AVG+") {
     return {
       normalizedContract: "A+",
@@ -446,11 +446,13 @@ export function parseCompactContractScore(
       valid: true,
     };
   }
-  const mSplitPct = raw.match(/^(\d{1,3})%?[/-](\d{1,3})%?$/);
+  const mSplitPct = raw.match(
+    /^(?:ADJ|PEN|AVE|AVG)?\(?(\d+(?:\.\d+)?)%?[/-](\d+(?:\.\d+)?)%?\)?$/
+  );
   if (mSplitPct) {
     const a = Number(mSplitPct[1]);
     const b = Number(mSplitPct[2]);
-    if (a <= 100 && b <= 100) {
+    if (a >= 0 && a <= 100 && b >= 0 && b <= 100) {
       return {
         normalizedContract: `${a}%/${b}%`,
         normalizedDeclarer: "",
@@ -468,6 +470,21 @@ export function parseCompactContractScore(
       normalizedDeclarer: "",
       nsScore: 0,
       adjusted: { nsPct: toPct(mSplitAvg[1]), ewPct: toPct(mSplitAvg[2]) },
+      valid: true,
+    };
+  }
+  if (
+    raw === "ADJ" ||
+    raw.startsWith("ADJ") ||
+    raw.startsWith("PEN") ||
+    raw === "NP" ||
+    raw === "NOTPLAYED"
+  ) {
+    return {
+      normalizedContract: contractInput.trim().toUpperCase() || "ADJ",
+      normalizedDeclarer: "",
+      nsScore: 0,
+      adjusted: { nsPct: 50, ewPct: 50 },
       valid: true,
     };
   }
