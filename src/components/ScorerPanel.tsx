@@ -681,6 +681,30 @@ function ScoreImportSection({
     }
   };
 
+  const handleQuickFreezeRanking = async (freezeRound: number | null) => {
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/events/${event.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ freeze_after_round: freezeRound }),
+      });
+      if (!res.ok) {
+        const j = (await res.json()) as { error?: string };
+        setError(j.error ?? "Gagal mengubah status Tutup Ranking.");
+        return;
+      }
+      await onDataMutated(
+        freezeRound
+          ? `Ranking publik ${event.name} ditutup setelah Ronde #${freezeRound} (Traveller tetap tampil tanpa MP untuk cek skor).`
+          : `Ranking publik ${event.name} dibuka penuh untuk semua ronde!`
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const [miniVpWin, miniVpLose] = wbfContinuousVp(
     Number(miniImp) || 0,
     event.boards_per_round
@@ -799,6 +823,48 @@ function ScoreImportSection({
                 </div>
               </div>
             )}
+
+            {/* Quick Ranking Freeze / Blackout Control */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs">
+              <div className="flex items-center gap-2 text-indigo-950">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-indigo-700" />
+                <span>
+                  <strong>Tutup Ranking (Blackout):</strong>{" "}
+                  {event.freeze_after_round ? (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono font-bold text-amber-950">
+                      Ditutup s/d R{event.freeze_after_round} (Traveller tanpa MP)
+                    </span>
+                  ) : (
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono font-bold text-emerald-900">
+                      Terbuka Semua Ronde
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(() => {
+                  const day2Last = event.id === "putra" ? 16 : 13;
+                  return (
+                    <button
+                      type="button"
+                      disabled={saving || event.freeze_after_round === day2Last}
+                      onClick={() => handleQuickFreezeRanking(day2Last)}
+                      className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-100 disabled:opacity-45"
+                    >
+                      Tutup s/d Akhir Hari 2 (R{day2Last})
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  disabled={saving || event.freeze_after_round === null}
+                  onClick={() => handleQuickFreezeRanking(null)}
+                  className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-45"
+                >
+                  Buka Semua Ranking
+                </button>
+              </div>
+            </div>
 
             {/* Session Completeness Overview Table */}
             <div className="overflow-hidden rounded-xl border border-[#c9d7e8] bg-white">
@@ -1962,6 +2028,9 @@ function EventSettingsSection({
   const [qualifyCount, setQualifyCount] = useState(event.qualify_count);
   const [boardsPerRound, setBoardsPerRound] = useState(event.boards_per_round);
   const [hideLiveBoards, setHideLiveBoards] = useState(event.hide_live_boards);
+  const [freezeAfterRound, setFreezeAfterRound] = useState<string>(
+    event.freeze_after_round ? String(event.freeze_after_round) : ""
+  );
   const [saving, setSaving] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
@@ -1976,6 +2045,9 @@ function EventSettingsSection({
     setQualifyCount(event.qualify_count);
     setBoardsPerRound(event.boards_per_round);
     setHideLiveBoards(event.hide_live_boards);
+    setFreezeAfterRound(
+      event.freeze_after_round ? String(event.freeze_after_round) : ""
+    );
     const rm: Record<number, RoundRow> = {};
     for (const r of rounds) rm[r.id] = { ...r };
     setRoundEdits(rm);
@@ -2018,6 +2090,8 @@ function EventSettingsSection({
           qualify_count: Number(qualifyCount),
           boards_per_round: Number(boardsPerRound),
           hide_live_boards: hideLiveBoards,
+          freeze_after_round:
+            freezeAfterRound.trim() === "" ? null : Number(freezeAfterRound),
         }),
       });
       if (res.ok) {
@@ -2230,6 +2304,35 @@ function EventSettingsSection({
             </span>
           </span>
         </label>
+
+        <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 text-xs text-indigo-950">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong>
+                Tutup Ranking / Blackout Ronde Akhir (Cek Skor Tanpa MP)
+              </strong>
+              <p className="mt-0.5 text-[11px] text-indigo-900/80">
+                Jika diaktifkan, publik hanya melihat Klasemen &amp; MP sampai
+                ronde terpilih. Untuk ronde setelah batas yang sudah selesai,
+                Traveller tetap menampilkan{" "}
+                <strong>Kontrak, Declarer, &amp; Skor Mentah</strong> untuk cek
+                skor tanpa menampilkan MP &amp; %.
+              </p>
+            </div>
+            <select
+              value={freezeAfterRound}
+              onChange={(e) => setFreezeAfterRound(e.target.value)}
+              className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-mono text-xs font-bold text-indigo-950"
+            >
+              <option value="">Terbuka Semua Ronde (Normal)</option>
+              {rounds.map((r) => (
+                <option key={r.id} value={String(r.round_no)}>
+                  Tutup setelah R{r.round_no} ({r.label} — {r.day_name})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
         <button
           type="submit"
@@ -2932,10 +3035,10 @@ function AdminLiveTravellerSection({
     setEditLead(row.lead_card || "");
     setUseManualScore(false);
     setEditNsScore(String(row.ns_score));
-    setEditMpNs(String(row.mp_ns));
-    setEditMpEw(String(row.mp_ew));
-    setEditPctNs(String(row.pct_ns));
-    setEditPctEw(String(row.pct_ew));
+    setEditMpNs(String(row.mp_ns ?? 0));
+    setEditMpEw(String(row.mp_ew ?? 0));
+    setEditPctNs(String(row.pct_ns ?? 50));
+    setEditPctEw(String(row.pct_ew ?? 50));
     setEditError("");
   };
 

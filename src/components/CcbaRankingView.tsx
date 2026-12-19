@@ -32,11 +32,19 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
     () =>
       rounds.filter(
         (r) =>
-          r.status === "completed" ||
-          (r.status === "in_progress" && scoredRoundIds.has(r.id))
+          scoredRoundIds.has(r.id) &&
+          (r.status === "completed" || r.status === "in_progress")
       ),
     [rounds, scoredRoundIds]
   );
+
+  const isRankingFrozen = useMemo(() => {
+    if (!event.freeze_after_round) return false;
+    return rounds.some(
+      (r) =>
+        r.round_no > event.freeze_after_round! && r.status !== "scheduled"
+    );
+  }, [event.freeze_after_round, rounds]);
 
   const liveRounds = useMemo(
     () => completedRounds.filter((r) => r.status === "in_progress"),
@@ -215,6 +223,11 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
           <div>
             <h2 className="text-sm font-bold text-[#102f54]">
               {event.name} — {activeLabel}
+              {isRankingFrozen && asOfRoundNo === null && (
+                <span className="ml-2 inline-block rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                  Klasemen ditutup s/d R{event.freeze_after_round} • Cek skor di tab Papan &amp; Hand Record
+                </span>
+              )}
             </h2>
             <p className="text-[11px] text-slate-600">
               {pairs.filter((p) => p.is_active).length} Pasangan •{" "}

@@ -77,12 +77,20 @@ export default function CcbaTravellerView({
     [sessionDeals, activeBoardNo]
   );
 
-  const travellerRows = useMemo(
-    () =>
-      sessionResults
-        .filter((r) => r.board_no === activeBoardNo)
-        .sort((a, b) => b.ns_score - a.ns_score || a.ns_pair_no - b.ns_pair_no),
-    [sessionResults, activeBoardNo]
+  const travellerRows = useMemo(() => {
+    const filtered = sessionResults.filter((r) => r.board_no === activeBoardNo);
+    const anyHidden = filtered.some((r) => r.mp_hidden || r.mp_ns === null);
+    if (anyHidden) {
+      return filtered.sort((a, b) => a.ns_pair_no - b.ns_pair_no);
+    }
+    return filtered.sort(
+      (a, b) => b.ns_score - a.ns_score || a.ns_pair_no - b.ns_pair_no
+    );
+  }, [sessionResults, activeBoardNo]);
+
+  const isBoardMpHidden = useMemo(
+    () => travellerRows.some((r) => r.mp_hidden || r.mp_ns === null),
+    [travellerRows]
   );
 
   const boardsByRound = useMemo(() => {
@@ -269,14 +277,23 @@ export default function CcbaTravellerView({
                     </h3>
                     <p className="text-[11px] text-slate-600">
                       {travellerRows.length > 0 ? (
-                        <>
-                          {travellerRows.length} Meja • Neuberg Top{" "}
-                          {travellerRows[0]?.neuberg_top ?? event.neuberg_top} •
-                          Rata-rata NS Score:{" "}
-                          <strong className="font-mono">
-                            {avgNsScore > 0 ? `+${avgNsScore}` : avgNsScore}
-                          </strong>
-                        </>
+                        isBoardMpHidden ? (
+                          <>
+                            {travellerRows.length} Meja •{" "}
+                            <strong className="text-amber-800">
+                              Mode Cek Skor (MP &amp; % disembunyikan)
+                            </strong>
+                          </>
+                        ) : (
+                          <>
+                            {travellerRows.length} Meja • Neuberg Top{" "}
+                            {travellerRows[0]?.neuberg_top ?? event.neuberg_top} •
+                            Rata-rata NS Score:{" "}
+                            <strong className="font-mono">
+                              {avgNsScore > 0 ? `+${avgNsScore}` : avgNsScore}
+                            </strong>
+                          </>
+                        )
                       ) : (
                         "Traveller meja belum diunggah"
                       )}
@@ -304,11 +321,15 @@ export default function CcbaTravellerView({
                             <th className="px-2 py-2 text-center">By</th>
                             <th className="px-2.5 py-2 text-right">NS+</th>
                             <th className="px-2.5 py-2 text-right">NS−</th>
-                            <th className="px-2.5 py-2 text-right">MP NS</th>
-                            <th className="px-2.5 py-2 text-right">MP EW</th>
-                            <th className="hidden px-2.5 py-2 text-right sm:table-cell">
-                              % NS
-                            </th>
+                            {!isBoardMpHidden && (
+                              <>
+                                <th className="px-2.5 py-2 text-right">MP NS</th>
+                                <th className="px-2.5 py-2 text-right">MP EW</th>
+                                <th className="hidden px-2.5 py-2 text-right sm:table-cell">
+                                  % NS
+                                </th>
+                              </>
+                            )}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200/80">
@@ -323,8 +344,14 @@ export default function CcbaTravellerView({
                               activeSession.dayNo >= 3 && ewPair?.rr2_pair_no
                                 ? ewPair.rr2_pair_no
                                 : row.ew_pair_no;
-                            const isTopNs = row.pct_ns >= 80;
-                            const isTopEw = row.pct_ew >= 80;
+                            const isTopNs =
+                              !isBoardMpHidden &&
+                              row.pct_ns !== null &&
+                              row.pct_ns >= 80;
+                            const isTopEw =
+                              !isBoardMpHidden &&
+                              row.pct_ew !== null &&
+                              row.pct_ew >= 80;
                             return (
                               <tr
                                 key={row.id}
@@ -380,27 +407,33 @@ export default function CcbaTravellerView({
                                 <td className="px-2.5 py-2 text-right font-mono font-bold text-rose-600 tabular-nums">
                                   {row.ns_score < 0 ? Math.abs(row.ns_score) : ""}
                                 </td>
-                                <td
-                                  className={`px-2.5 py-2 text-right font-mono font-bold tabular-nums ${
-                                    isTopNs
-                                      ? "bg-emerald-50 text-emerald-800"
-                                      : "text-slate-900"
-                                  }`}
-                                >
-                                  {row.mp_ns}
-                                </td>
-                                <td
-                                  className={`px-2.5 py-2 text-right font-mono font-bold tabular-nums ${
-                                    isTopEw
-                                      ? "bg-emerald-50 text-emerald-800"
-                                      : "text-slate-900"
-                                  }`}
-                                >
-                                  {row.mp_ew}
-                                </td>
-                                <td className="hidden px-2.5 py-2 text-right font-mono text-slate-600 tabular-nums sm:table-cell">
-                                  {row.pct_ns.toFixed(1)}%
-                                </td>
+                                {!isBoardMpHidden && (
+                                  <>
+                                    <td
+                                      className={`px-2.5 py-2 text-right font-mono font-bold tabular-nums ${
+                                        isTopNs
+                                          ? "bg-emerald-50 text-emerald-800"
+                                          : "text-slate-900"
+                                      }`}
+                                    >
+                                      {row.mp_ns ?? "—"}
+                                    </td>
+                                    <td
+                                      className={`px-2.5 py-2 text-right font-mono font-bold tabular-nums ${
+                                        isTopEw
+                                          ? "bg-emerald-50 text-emerald-800"
+                                          : "text-slate-900"
+                                      }`}
+                                    >
+                                      {row.mp_ew ?? "—"}
+                                    </td>
+                                    <td className="hidden px-2.5 py-2 text-right font-mono text-slate-600 tabular-nums sm:table-cell">
+                                      {row.pct_ns !== null
+                                        ? `${row.pct_ns.toFixed(1)}%`
+                                        : "—"}
+                                    </td>
+                                  </>
+                                )}
                               </tr>
                             );
                           })}
@@ -458,9 +491,11 @@ export default function CcbaTravellerView({
                             >
                               NS #{dispNsNo} {ns?.player1} / {ns?.player2}
                             </button>
-                            <span className="shrink-0 font-mono font-bold text-emerald-700 tabular-nums">
-                              {row.mp_ns} MP
-                            </span>
+                            {!isBoardMpHidden && (
+                              <span className="shrink-0 font-mono font-bold text-emerald-700 tabular-nums">
+                                {row.mp_ns} MP
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
                             <button
@@ -470,9 +505,11 @@ export default function CcbaTravellerView({
                             >
                               EW #{dispEwNo} {ew?.player1} / {ew?.player2}
                             </button>
-                            <span className="shrink-0 font-mono font-semibold text-slate-700 tabular-nums">
-                              {row.mp_ew} MP
-                            </span>
+                            {!isBoardMpHidden && (
+                              <span className="shrink-0 font-mono font-semibold text-slate-700 tabular-nums">
+                                {row.mp_ew} MP
+                              </span>
+                            )}
                           </div>
                         </div>
                       );

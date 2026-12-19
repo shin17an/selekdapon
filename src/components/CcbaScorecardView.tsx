@@ -57,6 +57,7 @@ export default function CcbaScorecardView({
       totalMp: number;
       maxMp: number;
       pctOverride: number | null;
+      mpHidden: boolean;
       boards: {
         dayNo: number;
         boardNo: number;
@@ -66,8 +67,8 @@ export default function CcbaScorecardView({
         declarer: string;
         lead: string;
         pairScore: number;
-        mp: number;
-        pct: number;
+        mp: number | null;
+        pct: number | null;
         neubergTop: number;
         optResult: string;
       }[];
@@ -103,6 +104,7 @@ export default function CcbaScorecardView({
           totalMp: 0,
           maxMp: 0,
           pctOverride: null,
+          mpHidden: Boolean(br.mp_hidden || br.mp_ns === null),
           boards: [],
         });
       }
@@ -112,8 +114,12 @@ export default function CcbaScorecardView({
       const pct = isNs ? br.pct_ns : br.pct_ew;
       const pairScore = isNs ? br.ns_score : -br.ns_score;
 
-      grp.totalMp += mp;
-      grp.maxMp += br.neuberg_top;
+      if (br.mp_hidden || mp === null) {
+        grp.mpHidden = true;
+      } else {
+        grp.totalMp += mp;
+        grp.maxMp += br.neuberg_top;
+      }
       grp.boards.push({
         dayNo: br.day_no,
         boardNo: br.board_no,
@@ -150,6 +156,7 @@ export default function CcbaScorecardView({
             ? res.boards_played * event.neuberg_top
             : event.max_mp_per_round,
         pctOverride: res.net_score,
+        mpHidden: false,
         boards: [],
       });
     }
@@ -169,6 +176,7 @@ export default function CcbaScorecardView({
           totalMp: 0,
           maxMp: event.max_mp_per_round,
           pctOverride: null,
+          mpHidden: false,
           boards: [],
         });
       }
@@ -195,9 +203,10 @@ export default function CcbaScorecardView({
     );
   }
 
+  const scoredRoundGroups = roundGroups.filter((g) => !g.mpHidden);
   const chartW = 460;
   const chartH = 74;
-  const pts = roundGroups.map((g, idx) => {
+  const pts = scoredRoundGroups.map((g, idx) => {
     const pct =
       g.pctOverride !== null
         ? g.pctOverride
@@ -205,9 +214,9 @@ export default function CcbaScorecardView({
           ? (g.totalMp / g.maxMp) * 100
           : 50;
     const x =
-      roundGroups.length <= 1
+      scoredRoundGroups.length <= 1
         ? chartW / 2
-        : 20 + (idx / (roundGroups.length - 1)) * (chartW - 40);
+        : 20 + (idx / (scoredRoundGroups.length - 1)) * (chartW - 40);
     const y =
       chartH - 12 - (Math.min(100, Math.max(0, pct)) / 100) * (chartH - 24);
     return { x, y, pct, label: g.label };
@@ -319,10 +328,10 @@ export default function CcbaScorecardView({
           </div>
         </div>
 
-        {roundGroups.length > 0 && (
+        {scoredRoundGroups.length > 0 && (
           <div className="grid items-center gap-3 border-b border-slate-200 bg-[#f7fafd] px-3.5 py-3 sm:px-4 lg:grid-cols-2">
             <div className="flex min-w-0 flex-wrap gap-1.5">
-              {roundGroups.map((g) => {
+              {scoredRoundGroups.map((g) => {
                 const pct =
                   g.pctOverride !== null
                     ? g.pctOverride
@@ -449,7 +458,16 @@ export default function CcbaScorecardView({
                     )}
                   </div>
                   <div className="font-mono font-bold text-[#102f54] tabular-nums">
-                    Subtotal: {grp.totalMp} / {grp.maxMp} MP ({roundPct.toFixed(2)}%)
+                    {grp.mpHidden ? (
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] text-amber-900">
+                        Cek Skor (MP Ditutup)
+                      </span>
+                    ) : (
+                      <>
+                        Subtotal: {grp.totalMp} / {grp.maxMp} MP (
+                        {roundPct.toFixed(2)}%)
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -534,34 +552,38 @@ export default function CcbaScorecardView({
                               {b.pairScore > 0 ? `+${b.pairScore}` : b.pairScore}
                             </td>
                             <td className="px-3 py-2 text-right font-mono font-bold text-slate-900 tabular-nums">
-                              {b.mp}
+                              {b.mp !== null ? b.mp : "—"}
                             </td>
                             <td className="px-3 py-2 text-right">
-                              <div className="flex items-center justify-end gap-2">
-                                <div className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-slate-200 sm:block">
-                                  <div
-                                    className={`h-full ${
-                                      b.pct >= 60
-                                        ? "bg-emerald-600"
-                                        : b.pct <= 40
-                                          ? "bg-rose-500"
-                                          : "bg-[#16447a]"
+                              {b.pct !== null ? (
+                                <div className="flex items-center justify-end gap-2">
+                                  <div className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-slate-200 sm:block">
+                                    <div
+                                      className={`h-full ${
+                                        b.pct >= 60
+                                          ? "bg-emerald-600"
+                                          : b.pct <= 40
+                                            ? "bg-rose-500"
+                                            : "bg-[#16447a]"
+                                      }`}
+                                      style={{ width: `${Math.min(100, b.pct)}%` }}
+                                    />
+                                  </div>
+                                  <span
+                                    className={`w-12 font-mono font-bold tabular-nums ${
+                                      b.pct >= 65
+                                        ? "text-emerald-700"
+                                        : b.pct <= 35
+                                          ? "text-rose-600"
+                                          : "text-slate-800"
                                     }`}
-                                    style={{ width: `${Math.min(100, b.pct)}%` }}
-                                  />
+                                  >
+                                    {b.pct.toFixed(1)}%
+                                  </span>
                                 </div>
-                                <span
-                                  className={`w-12 font-mono font-bold tabular-nums ${
-                                    b.pct >= 65
-                                      ? "text-emerald-700"
-                                      : b.pct <= 35
-                                        ? "text-rose-600"
-                                        : "text-slate-800"
-                                  }`}
-                                >
-                                  {b.pct.toFixed(1)}%
-                                </span>
-                              </div>
+                              ) : (
+                                <span className="font-mono text-slate-400">—</span>
+                              )}
                             </td>
                             <td className="hidden px-3 py-2 font-mono text-[11px] text-slate-500 sm:table-cell">
                               {b.optResult || "—"}

@@ -27,6 +27,7 @@ export async function PATCH(
       qualify_count?: number;
       boards_per_round?: number;
       hide_live_boards?: boolean;
+      freeze_after_round?: number | null;
     };
 
     if (body.scoring_unit && !VALID_SCORING.has(body.scoring_unit)) {
@@ -61,6 +62,14 @@ export async function PATCH(
       patch.boards_per_round = body.boards_per_round;
     if (body.hide_live_boards !== undefined)
       patch.hide_live_boards = Boolean(body.hide_live_boards);
+    if (body.freeze_after_round !== undefined) {
+      if (body.freeze_after_round === null || body.freeze_after_round === 0) {
+        patch.freeze_after_round = null;
+      } else {
+        const n = Math.floor(Number(body.freeze_after_round));
+        patch.freeze_after_round = Number.isFinite(n) && n >= 1 ? n : null;
+      }
+    }
 
     const supabase = await getAdminSupabase();
     const { error } = await supabase

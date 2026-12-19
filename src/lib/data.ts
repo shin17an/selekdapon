@@ -39,6 +39,7 @@ function mapEvent(row: Record<string, unknown>): EventConfig {
     qualify_count: toNum(row.qualify_count, 4),
     hide_live_boards:
       row.hide_live_boards === undefined ? true : Boolean(row.hide_live_boards),
+    freeze_after_round: toNullableNum(row.freeze_after_round),
     updated_at: String(row.updated_at ?? new Date().toISOString()),
   };
 }
@@ -261,7 +262,30 @@ export async function getEventDashboard(
     };
   });
 
-  const standings = computeStandings(event, pairs, rounds, scores);
+  // Server-side Ranking Blackout / Freeze Guard (public only):
+  // When freeze_after_round is set (e.g., 16 for Putra / 13 for Putri),
+  // freeze public Ranking/Standings at that round and strip MP/% from Travellers
+  // of later rounds so players can check Contracts & Raw Scores without seeing MP.
+  const freezeLimit =
+    !allowAdminBoardView &&
+    event.freeze_after_round !== null &&
+    event.freeze_after_round > 0
+      ? event.freeze_after_round
+      : null;
+
+  const roundNoById = new Map<number, number>(
+    rounds.map((r) => [r.id, r.round_no])
+  );
+
+  const visibleScores =
+    freezeLimit !== null
+      ? scores.filter((sc) => {
+          const rNo = roundNoById.get(sc.round_id);
+          return rNo !== undefined && rNo <= freezeLimit;
+        })
+      : scores;
+
+  const standings = computeStandings(event, pairs, rounds, visibleScores);
 
   // Server-side Fair-Play Guard:
   // For non-admin public viewers, physically strip Hand Records & Board Travellers
@@ -294,12 +318,35 @@ export async function getEventDashboard(
     });
   }
 
+  // Strip MP & % from Travellers of frozen rounds (> freeze_after_round) for public viewers
+  if (freezeLimit !== null) {
+    visibleBoardResults = visibleBoardResults.map((br) => {
+      const rNo = getRoundNoForSessionBoard(
+        event.id,
+        br.day_no,
+        br.board_no,
+        event.boards_per_round
+      );
+      if (rNo > freezeLimit) {
+        return {
+          ...br,
+          mp_ns: null,
+          mp_ew: null,
+          pct_ns: null,
+          pct_ew: null,
+          mp_hidden: true,
+        };
+      }
+      return br;
+    });
+  }
+
   return {
     event,
     allEvents,
     pairs,
     rounds,
-    scores,
+    scores: visibleScores,
     standings,
     boardDeals: visibleBoardDeals,
     boardResults: visibleBoardResults,

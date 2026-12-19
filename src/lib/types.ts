@@ -19,6 +19,7 @@ export interface EventConfig {
   higher_is_better: boolean;
   qualify_count: number;
   hide_live_boards: boolean;
+  freeze_after_round: number | null;
   updated_at: string;
 }
 
@@ -116,10 +117,11 @@ export interface BoardResultRow {
   declarer: string;
   lead_card: string;
   ns_score: number;
-  mp_ns: number;
-  mp_ew: number;
-  pct_ns: number;
-  pct_ew: number;
+  mp_ns: number | null;
+  mp_ew: number | null;
+  pct_ns: number | null;
+  pct_ew: number | null;
+  mp_hidden?: boolean;
   neuberg_top: number;
 }
 

@@ -10,8 +10,13 @@ interface Props {
 }
 
 export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
-  const { event, pairs, rounds, standings, boardResults } = data;
+  const { event, pairs, rounds, scores, standings, boardResults } = data;
   const [filterRr, setFilterRr] = useState<"completed" | 1 | 2>("completed");
+
+  const scoredRoundIds = useMemo(
+    () => new Set(scores.map((s) => s.round_id)),
+    [scores]
+  );
 
   const isRr2Running = useMemo(
     () => rounds.some((r) => r.rr_number === 2 && r.status !== "scheduled"),
@@ -28,12 +33,14 @@ export default function CcbaCrossTableView({ data, onSelectPair }: Props) {
   const visibleRounds = useMemo(() => {
     if (filterRr === "completed") {
       const active = rounds.filter(
-        (r) => r.status === "completed" || r.status === "in_progress"
+        (r) =>
+          scoredRoundIds.has(r.id) &&
+          (r.status === "completed" || r.status === "in_progress")
       );
       return active.length > 0 ? active : rounds.slice(0, 8);
     }
     return rounds.filter((r) => r.rr_number === filterRr);
-  }, [rounds, filterRr]);
+  }, [rounds, filterRr, scoredRoundIds]);
 
   // Map (pairId, roundNo) -> opponent pairNo & direction from boardResults (multi-session aware)
   const oppLookup = useMemo(() => {
