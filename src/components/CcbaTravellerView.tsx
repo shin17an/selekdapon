@@ -311,6 +311,14 @@ export default function CcbaTravellerView({
                           {travellerRows.map((row, idx) => {
                             const nsPair = pairByNo.get(row.ns_pair_no);
                             const ewPair = pairByNo.get(row.ew_pair_no);
+                            const displayNsNo =
+                              activeSession.dayNo >= 3 && nsPair?.rr2_pair_no
+                                ? nsPair.rr2_pair_no
+                                : row.ns_pair_no;
+                            const displayEwNo =
+                              activeSession.dayNo >= 3 && ewPair?.rr2_pair_no
+                                ? ewPair.rr2_pair_no
+                                : row.ew_pair_no;
                             const isTopNs = row.pct_ns >= 80;
                             const isTopEw = row.pct_ew >= 80;
                             return (
@@ -328,11 +336,15 @@ export default function CcbaTravellerView({
                                     className="rounded border border-[#c9d7e8] bg-white px-1.5 py-0.5 font-mono font-bold text-[#16447a] hover:bg-[#16447a] hover:text-white"
                                     title={
                                       nsPair
-                                        ? `NS #${nsPair.pair_no}: ${nsPair.player1} & ${nsPair.player2}`
+                                        ? `NS #${displayNsNo}${
+                                            displayNsNo !== nsPair.pair_no
+                                              ? ` (RR1 #${nsPair.pair_no})`
+                                              : ""
+                                          }: ${nsPair.player1} & ${nsPair.player2}`
                                         : ""
                                     }
                                   >
-                                    {row.ns_pair_no}
+                                    {displayNsNo}
                                   </button>
                                 </td>
                                 <td className="px-2.5 py-2 text-center">
@@ -341,11 +353,15 @@ export default function CcbaTravellerView({
                                     className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono font-bold text-slate-700 hover:bg-[#16447a] hover:text-white"
                                     title={
                                       ewPair
-                                        ? `EW #${ewPair.pair_no}: ${ewPair.player1} & ${ewPair.player2}`
+                                        ? `EW #${displayEwNo}${
+                                            displayEwNo !== ewPair.pair_no
+                                              ? ` (RR1 #${ewPair.pair_no})`
+                                              : ""
+                                          }: ${ewPair.player1} & ${ewPair.player2}`
                                         : ""
                                     }
                                   >
-                                    {row.ew_pair_no}
+                                    {displayEwNo}
                                   </button>
                                 </td>
                                 <td className="px-3 py-2">

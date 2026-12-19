@@ -26,6 +26,7 @@ export interface PairRow {
   id: number;
   event_id: EventId;
   pair_no: number;
+  rr2_pair_no: number | null;
   player1: string;
   player2: string;
   club: string;

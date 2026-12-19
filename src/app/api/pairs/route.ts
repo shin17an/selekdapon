@@ -81,8 +81,9 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const body = (await request.json()) as {
-      id: number;
+      id?: number;
       pair_no?: number;
+      rr2_pair_no?: number | null;
       player1?: string;
       player2?: string;
       club?: string;
@@ -90,7 +91,52 @@ export async function PATCH(request: NextRequest) {
       penalty?: number;
       notes?: string;
       is_active?: boolean;
+      rr2_mappings?: { id: number; rr2_pair_no: number | null }[];
     };
+
+    const supabase = await getAdminSupabase();
+
+    // Bulk RR2 pair-number mapping save with duplicate check
+    if (Array.isArray(body.rr2_mappings)) {
+      const seen = new Set<number>();
+      for (const item of body.rr2_mappings) {
+        if (item.rr2_pair_no !== null && item.rr2_pair_no !== undefined) {
+          const n = Math.floor(toNum(item.rr2_pair_no, 0));
+          if (n < 1) {
+            return NextResponse.json(
+              { error: "Nomor pair RR2 harus bilangan bulat >= 1." },
+              { status: 400 }
+            );
+          }
+          if (seen.has(n)) {
+            return NextResponse.json(
+              { error: `Nomor pair RR2 #${n} duplikat! Setiap pasangan harus memiliki nomor unik.` },
+              { status: 400 }
+            );
+          }
+          seen.add(n);
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      await Promise.all(
+        body.rr2_mappings.map(async (item) => {
+          const id = Math.floor(toNum(item.id, 0));
+          if (id < 1) return;
+          const val =
+            item.rr2_pair_no === null || item.rr2_pair_no === undefined
+              ? null
+              : Math.floor(toNum(item.rr2_pair_no, 0));
+          const { error } = await supabase
+            .from("pairs")
+            .update({ rr2_pair_no: val, updated_at: nowIso })
+            .eq("id", id);
+          if (error) throw new Error(error.message);
+        })
+      );
+
+      return NextResponse.json({ ok: true, count: body.rr2_mappings.length });
+    }
 
     const id = Math.floor(toNum(body.id, 0));
     if (id < 1) {
@@ -104,6 +150,10 @@ export async function PATCH(request: NextRequest) {
       updated_at: new Date().toISOString(),
     };
     if (body.pair_no !== undefined) patch.pair_no = body.pair_no;
+    if (body.rr2_pair_no !== undefined) {
+      patch.rr2_pair_no =
+        body.rr2_pair_no === null ? null : Math.floor(toNum(body.rr2_pair_no, 0));
+    }
     if (body.player1 !== undefined) patch.player1 = body.player1.trim();
     if (body.player2 !== undefined) patch.player2 = body.player2.trim();
     if (body.club !== undefined) patch.club = body.club.trim();
@@ -112,7 +162,6 @@ export async function PATCH(request: NextRequest) {
     if (body.notes !== undefined) patch.notes = body.notes.trim();
     if (body.is_active !== undefined) patch.is_active = body.is_active;
 
-    const supabase = await getAdminSupabase();
     const { error } = await supabase.from("pairs").update(patch).eq("id", id);
     if (error) throw new Error(error.message);
 

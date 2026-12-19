@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
       supabase.from("events").select("*").eq("id", eventId).maybeSingle(),
       supabase
         .from("pairs")
-        .select("id, pair_no, is_active")
+        .select("id, pair_no, rr2_pair_no, is_active")
         .eq("event_id", eventId),
       supabase
         .from("rounds")
@@ -99,9 +99,18 @@ export async function POST(request: NextRequest) {
     const activePairs = (pairsRes.data ?? []).filter((p) => p.is_active);
     const expectedTables = Math.max(1, Math.floor(activePairs.length / 2));
 
+    const isRr2Session = dayNo >= 3;
     const pairIdByNo = new Map<number, number>();
+    let hasCustomRr2Mapping = false;
     for (const p of pairsRes.data ?? []) {
-      pairIdByNo.set(toNum(p.pair_no), toNum(p.id));
+      const rr1No = toNum(p.pair_no);
+      const rr2No =
+        p.rr2_pair_no !== null && p.rr2_pair_no !== undefined
+          ? toNum(p.rr2_pair_no, rr1No)
+          : rr1No;
+      if (rr2No !== rr1No) hasCustomRr2Mapping = true;
+      const effectiveNo = isRr2Session ? rr2No : rr1No;
+      pairIdByNo.set(effectiveNo, toNum(p.id));
     }
 
     const roundByNo = new Map<
@@ -368,7 +377,9 @@ export async function POST(request: NextRequest) {
       .eq("id", eventId);
 
     const parts: string[] = [
-      `${brRows.length} hasil meja (${parsed.uniqueBoards} papan) dari ${file.name} tersinkron ke ${session.shortLabel}`,
+      `${brRows.length} hasil meja (${parsed.uniqueBoards} papan) dari ${file.name} tersinkron ke ${session.shortLabel}${
+        isRr2Session && hasCustomRr2Mapping ? " (Mapping No. Pair RR2 aktif)" : ""
+      }`,
     ];
     if (completedRoundLabels.length > 0) {
       parts.push(`Ronde selesai & ranking diperbarui: ${completedRoundLabels.join(", ")}`);

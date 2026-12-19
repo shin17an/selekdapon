@@ -72,10 +72,13 @@ export async function POST(request: NextRequest) {
         .select("boards_per_round, neuberg_top, max_mp_per_round")
         .eq("id", eventId)
         .single(),
-      supabase.from("pairs").select("id, pair_no").eq("event_id", eventId),
+      supabase
+        .from("pairs")
+        .select("id, pair_no, rr2_pair_no")
+        .eq("event_id", eventId),
       supabase
         .from("rounds")
-        .select("id, round_no, label")
+        .select("id, round_no, rr_number, label")
         .eq("event_id", eventId)
         .order("round_no", { ascending: true }),
     ]);
@@ -91,55 +94,71 @@ export async function POST(request: NextRequest) {
       boardsPerRound * neubergTop
     );
 
-    const pairIdByNo = new Map<number, number>(
-      (pairsRes.data ?? []).map((p: { id: number; pair_no: number }) => [
-        toNum(p.pair_no),
-        toNum(p.id),
-      ])
-    );
-    const roundByNo = new Map<number, { id: number; label: string }>(
+    const pairIdByRr1No = new Map<number, number>();
+    const pairIdByRr2No = new Map<number, number>();
+    for (const p of (pairsRes.data ?? []) as {
+      id: number;
+      pair_no: number;
+      rr2_pair_no: number | null;
+    }[]) {
+      const pid = toNum(p.id);
+      const rr1No = toNum(p.pair_no);
+      const rr2No =
+        p.rr2_pair_no !== null && p.rr2_pair_no !== undefined
+          ? toNum(p.rr2_pair_no, rr1No)
+          : rr1No;
+      pairIdByRr1No.set(rr1No, pid);
+      pairIdByRr2No.set(rr2No, pid);
+    }
+    const roundByNo = new Map<number, { id: number; rrNumber: number; label: string }>(
       (roundsRes.data ?? []).map(
-        (r: { id: number; round_no: number; label: string }) => [
+        (r: { id: number; round_no: number; rr_number: number; label: string }) => [
           toNum(r.round_no),
-          { id: toNum(r.id), label: String(r.label) },
+          { id: toNum(r.id), rrNumber: toNum(r.rr_number, 1), label: String(r.label) },
         ]
       )
     );
-    const roundById = new Map<number, { roundNo: number; label: string }>(
+    const roundById = new Map<number, { roundNo: number; rrNumber: number; label: string }>(
       (roundsRes.data ?? []).map(
-        (r: { id: number; round_no: number; label: string }) => [
+        (r: { id: number; round_no: number; rr_number: number; label: string }) => [
           toNum(r.id),
-          { roundNo: toNum(r.round_no), label: String(r.label) },
+          { roundNo: toNum(r.round_no), rrNumber: toNum(r.rr_number, 1), label: String(r.label) },
         ]
       )
     );
 
     if (kind === "ranks") {
       const parsed = parseJeffSmithRanksBuffer(arrayBuffer);
-      const upPairs = await supabase
-        .from("pairs")
-        .upsert(
-          parsed.rows.map((r) => ({
-            event_id: eventId,
-            pair_no: r.pairNo,
-            player1: r.player1,
-            player2: r.player2,
-            is_active: true,
-            updated_at: nowIso,
-          })),
-          { onConflict: "event_id,pair_no" }
-        )
-        .select("id, pair_no");
-      if (upPairs.error) throw new Error(upPairs.error.message);
-      for (const p of (upPairs.data ?? []) as { id: number; pair_no: number }[]) {
-        pairIdByNo.set(toNum(p.pair_no), toNum(p.id));
+      const targetInfo = targetRoundId > 0 ? roundById.get(targetRoundId) : undefined;
+      const isRr2Rank = targetInfo ? targetInfo.rrNumber === 2 : dayNo >= 3;
+      const pairIdByNo = isRr2Rank ? pairIdByRr2No : pairIdByRr1No;
+
+      // Only auto-upsert pair names during RR1 so RR2 renumbering never overwrites RR1 pair names
+      if (!isRr2Rank) {
+        const upPairs = await supabase
+          .from("pairs")
+          .upsert(
+            parsed.rows.map((r) => ({
+              event_id: eventId,
+              pair_no: r.pairNo,
+              player1: r.player1,
+              player2: r.player2,
+              is_active: true,
+              updated_at: nowIso,
+            })),
+            { onConflict: "event_id,pair_no" }
+          )
+          .select("id, pair_no");
+        if (upPairs.error) throw new Error(upPairs.error.message);
+        for (const p of (upPairs.data ?? []) as { id: number; pair_no: number }[]) {
+          pairIdByRr1No.set(toNum(p.pair_no), toNum(p.id));
+        }
       }
 
       let modeUsed = "single_round";
       let targetLabel = "";
 
       if (targetRoundId > 0) {
-        const targetInfo = roundById.get(targetRoundId);
         targetLabel = targetInfo?.label ?? "";
 
         // Detect if Jeff Smith Ranks file is cumulative across the session (Bds > boardsPerRound)
@@ -269,6 +288,7 @@ export async function POST(request: NextRequest) {
     // kind === "travellers"
     const session = getSessionByDayNo(eventId, dayNo);
     const roundOffset = session.roundOffset;
+    const pairIdByNo = dayNo >= 3 ? pairIdByRr2No : pairIdByRr1No;
     const parsed = parseJeffSmithTravellersBuffer(arrayBuffer, neubergTop);
     const affectedRounds = new Set<number>();
     const roundPairMp = new Map<string, number>();

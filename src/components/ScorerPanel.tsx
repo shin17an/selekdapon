@@ -900,6 +900,11 @@ function ScoreImportSection({
                   <strong className="text-indigo-900">
                     {sessions.find((s) => s.dayNo === selectedSessionDayNo)?.shortLabel}
                   </strong>
+                  {selectedSessionDayNo >= 3 && (
+                    <span className="ml-1.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 font-semibold text-indigo-900">
+                      Mapping No. Pair RR2 aktif (atur di tab Daftar Pasangan)
+                    </span>
+                  )}
                   . Menghitung skor &amp; Matchpoints WBF (Neuberg) otomatis dari{" "}
                   <code className="font-mono">ReceivedData</code>. Ronde yang masih
                   berjalan otomatis dikunci (Fair-Play) dan terbuka otomatis saat
@@ -1378,7 +1383,7 @@ function PairsManagementSection({
   data: EventDashboardData;
   onDataMutated: (msg: string) => Promise<void>;
 }) {
-  const { event, pairs } = data;
+  const { event, pairs, standings } = data;
   const [editing, setEditing] = useState<Record<number, PairRow>>({});
   const [newPairNo, setNewPairNo] = useState(
     String((pairs[pairs.length - 1]?.pair_no ?? 0) + 1)
@@ -1388,18 +1393,32 @@ function PairsManagementSection({
   const [newClub, setNewClub] = useState("");
   const [bulkText, setBulkText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [rr2Error, setRr2Error] = useState("");
 
   useEffect(() => {
     const map: Record<number, PairRow> = {};
     for (const p of pairs) map[p.id] = { ...p };
     setEditing(map);
     setNewPairNo(String((pairs[pairs.length - 1]?.pair_no ?? 0) + 1));
+    setRr2Error("");
   }, [pairs]);
+
+  const dirtyRr2Count = useMemo(() => {
+    let count = 0;
+    for (const orig of pairs) {
+      const ed = editing[orig.id];
+      if (!ed) continue;
+      const origEff = orig.rr2_pair_no ?? orig.pair_no;
+      const edEff = ed.rr2_pair_no ?? ed.pair_no;
+      if (origEff !== edEff) count++;
+    }
+    return count;
+  }, [pairs, editing]);
 
   const updateLocal = (
     id: number,
     field: keyof PairRow,
-    value: string | number | boolean
+    value: string | number | boolean | null
   ) => {
     setEditing((prev) => ({
       ...prev,
@@ -1407,10 +1426,64 @@ function PairsManagementSection({
     }));
   };
 
+  const handleAutoSeedRr2ByStanding = () => {
+    setRr2Error("");
+    setEditing((prev) => {
+      const next = { ...prev };
+      standings.forEach((st, idx) => {
+        const cur = next[st.pair.id] ?? st.pair;
+        next[st.pair.id] = { ...cur, rr2_pair_no: idx + 1 };
+      });
+      return next;
+    });
+  };
+
+  const handleResetRr2SameAsRr1 = () => {
+    setRr2Error("");
+    setEditing((prev) => {
+      const next = { ...prev };
+      for (const orig of pairs) {
+        const cur = next[orig.id] ?? orig;
+        next[orig.id] = { ...cur, rr2_pair_no: orig.pair_no };
+      }
+      return next;
+    });
+  };
+
+  const handleSaveAllRr2Numbers = async () => {
+    setBusy(true);
+    setRr2Error("");
+    try {
+      const mappings = pairs.map((orig) => {
+        const ed = editing[orig.id] ?? orig;
+        const val = ed.rr2_pair_no ?? ed.pair_no;
+        return { id: orig.id, rr2_pair_no: Number(val) };
+      });
+      const res = await fetch("/api/pairs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rr2_mappings: mappings }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setRr2Error(json.error ?? "Gagal menyimpan nomor pair RR2.");
+        return;
+      }
+      await onDataMutated(
+        `Nomor Pair RR2 (${mappings.length} pasangan ${event.name}) berhasil disimpan. Sync Sesi 3–4 otomatis mengikuti nomor baru.`
+      );
+    } catch {
+      setRr2Error("Gagal menghubungi server saat menyimpan nomor pair RR2.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSavePair = async (id: number) => {
     const p = editing[id];
     if (!p) return;
     setBusy(true);
+    setRr2Error("");
     try {
       const res = await fetch("/api/pairs", {
         method: "PATCH",
@@ -1418,6 +1491,10 @@ function PairsManagementSection({
         body: JSON.stringify({
           id: p.id,
           pair_no: Number(p.pair_no),
+          rr2_pair_no:
+            p.rr2_pair_no !== null && p.rr2_pair_no !== undefined
+              ? Number(p.rr2_pair_no)
+              : null,
           player1: p.player1,
           player2: p.player2,
           club: p.club,
@@ -1635,13 +1712,71 @@ function PairsManagementSection({
         </div>
       </div>
 
-      {/* Pairs Editable Table */}
+      {/* Pairs Editable Table + RR2 Pair Number Mapping */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50/70 px-4 py-3 sm:px-5">
+          <div>
+            <h3 className="text-sm font-bold text-indigo-950">
+              Daftar Pasangan &amp; Mapping Nomor Pair RR2 (Sesi 3–4)
+            </h3>
+            <p className="text-[11px] text-indigo-900/80">
+              Jika nomor pasangan diundi/seeding ulang untuk{" "}
+              <strong>RR2 (Sesi 3 &amp; 4)</strong>, isi kolom{" "}
+              <strong>No. RR2</strong> lalu klik{" "}
+              <strong>Simpan Nomor Pair RR2</strong>. Skor Bridgemate (.bws) &amp;
+              Excel RR2 otomatis masuk ke pemain yang benar.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleAutoSeedRr2ByStanding}
+              disabled={busy || standings.length === 0}
+              className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-indigo-900 hover:bg-indigo-100 disabled:opacity-50"
+            >
+              Isi No. RR2 = Ranking RR1
+            </button>
+            <button
+              type="button"
+              onClick={handleResetRr2SameAsRr1}
+              disabled={busy}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            >
+              Samakan dgn RR1
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveAllRr2Numbers}
+              disabled={busy}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white shadow-xs transition disabled:opacity-50 ${
+                dirtyRr2Count > 0
+                  ? "bg-emerald-700 hover:bg-emerald-800"
+                  : "bg-indigo-700 hover:bg-indigo-800"
+              }`}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {dirtyRr2Count > 0
+                ? `Simpan Nomor Pair RR2 (${dirtyRr2Count} diubah)`
+                : "Simpan Nomor Pair RR2"}
+            </button>
+          </div>
+        </div>
+
+        {rr2Error && (
+          <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800 sm:px-5">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{rr2Error}</span>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full min-w-[780px] text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 uppercase">
               <tr>
-                <th className="w-16 px-3 py-3 text-center">No</th>
+                <th className="w-16 px-3 py-3 text-center">No RR1</th>
+                <th className="w-24 bg-indigo-50/70 px-2 py-3 text-center text-indigo-900">
+                  No RR2
+                </th>
                 <th className="px-3 py-3">Pemain 1</th>
                 <th className="px-3 py-3">Pemain 2</th>
                 <th className="px-3 py-3">Klub / Daerah</th>
@@ -1653,10 +1788,41 @@ function PairsManagementSection({
             <tbody className="divide-y divide-slate-100">
               {pairs.map((orig) => {
                 const p = editing[orig.id] ?? orig;
+                const rr2Val = p.rr2_pair_no ?? p.pair_no;
+                const rr2Changed =
+                  (orig.rr2_pair_no ?? orig.pair_no) !== rr2Val;
                 return (
-                  <tr key={orig.id} className="hover:bg-slate-50/70">
+                  <tr
+                    key={orig.id}
+                    className={
+                      rr2Changed ? "bg-amber-50/50" : "hover:bg-slate-50/70"
+                    }
+                  >
                     <td className="px-3 py-2 text-center font-mono font-bold text-slate-700">
                       #{p.pair_no}
+                    </td>
+                    <td className="bg-indigo-50/40 px-2 py-1.5 text-center">
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        value={rr2Val}
+                        onChange={(e) =>
+                          updateLocal(
+                            orig.id,
+                            "rr2_pair_no",
+                            e.target.value === ""
+                              ? null
+                              : Number(e.target.value)
+                          )
+                        }
+                        className={`w-16 rounded-lg border px-2 py-1.5 text-center font-mono font-bold outline-none focus:border-indigo-600 ${
+                          rr2Changed
+                            ? "border-amber-400 bg-amber-50 text-amber-950"
+                            : "border-indigo-200 bg-white text-indigo-900"
+                        }`}
+                        title="Nomor pasangan yang digunakan pada RR2 (Sesi 3 & 4)"
+                      />
                     </td>
                     <td className="px-3 py-1.5">
                       <input

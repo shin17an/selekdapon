@@ -324,9 +324,20 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
                     </td>
 
                     <td className="px-2 py-2.5 text-center">
-                      <span className="inline-flex min-w-7 items-center justify-center rounded border border-[#c9d7e8] bg-white px-1.5 py-0.5 font-mono text-xs font-bold text-[#16447a]">
-                        {row.pair.pair_no}
-                      </span>
+                      <div className="inline-flex flex-col items-center gap-0.5">
+                        <span className="inline-flex min-w-7 items-center justify-center rounded border border-[#c9d7e8] bg-white px-1.5 py-0.5 font-mono text-xs font-bold text-[#16447a]">
+                          {row.pair.pair_no}
+                        </span>
+                        {row.pair.rr2_pair_no !== null &&
+                          row.pair.rr2_pair_no !== row.pair.pair_no && (
+                            <span
+                              className="rounded bg-indigo-50 px-1 py-0.2 font-mono text-[9px] font-bold text-indigo-700"
+                              title={`Nomor pasangan di RR2 (Sesi 3–4): #${row.pair.rr2_pair_no}`}
+                            >
+                              RR2 #{row.pair.rr2_pair_no}
+                            </span>
+                          )}
+                      </div>
                     </td>
 
                     <td className="px-3 py-2.5">

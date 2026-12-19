@@ -124,6 +124,7 @@ export async function getEventDashboard(
       id: toNum(r.id),
       event_id: String(r.event_id) as EventId,
       pair_no: toNum(r.pair_no),
+      rr2_pair_no: toNullableNum(r.rr2_pair_no),
       player1: String(r.player1),
       player2: String(r.player2),
       club: String(r.club ?? ""),
