@@ -118,13 +118,17 @@ export async function POST(request: NextRequest) {
       number,
       { id: number; round_no: number; label: string; status: string }
     >();
+    const roundNoById = new Map<number, number>();
     for (const r of roundsRes.data ?? []) {
-      roundByNo.set(toNum(r.round_no), {
-        id: toNum(r.id),
-        round_no: toNum(r.round_no),
+      const rNo = toNum(r.round_no);
+      const rId = toNum(r.id);
+      roundByNo.set(rNo, {
+        id: rId,
+        round_no: rNo,
         label: String(r.label),
         status: String(r.status),
       });
+      roundNoById.set(rId, rNo);
     }
 
     const arrayBuffer = await file.arrayBuffer();
@@ -198,31 +202,52 @@ export async function POST(request: NextRequest) {
       if (up.error) throw new Error(up.error.message);
     }
 
-    // 1b. Remove any stale/erased board_results for this (event_id, day_no) that were erased in Bridgemate
-    const activeKeys = new Set(
-      brRows.map(
-        (r) => `${r.board_no}:${r.ns_pair_id}:${r.ew_pair_id}`
-      )
-    );
-    const existingBrRes = await supabase
-      .from("board_results")
-      .select("id, board_no, ns_pair_id, ew_pair_id")
-      .eq("event_id", eventId)
-      .eq("day_no", dayNo);
-    if (!existingBrRes.error && existingBrRes.data) {
-      const staleIds = existingBrRes.data
-        .filter(
-          (row) =>
-            !activeKeys.has(`${row.board_no}:${row.ns_pair_id}:${row.ew_pair_id}`)
+    // Determine which session rounds are actually present in this .bws file.
+    // This protects earlier completed/in-progress rounds when syncing a mid-session
+    // continuation .bws file (e.g. starting at board 25 for RR2-8 & RR2-9, or initially 0 rows).
+    const seenSessionRoundNos = new Set<number>();
+    for (const summary of parsed.roundSummaries) {
+      const overallRoundNo = roundOffset + summary.localRound;
+      if (roundByNo.has(overallRoundNo)) {
+        seenSessionRoundNos.add(overallRoundNo);
+      }
+    }
+
+    // 1b. Remove any stale/erased board_results ONLY within rounds present in this .bws file.
+    // Never delete rows belonging to rounds absent from the incoming .bws (safe for continuation .bws).
+    if (seenSessionRoundNos.size > 0) {
+      const activeKeys = new Set(
+        brRows.map(
+          (r) => `${r.board_no}:${r.ns_pair_id}:${r.ew_pair_id}`
         )
-        .map((row) => toNum(row.id))
-        .filter((id) => id > 0);
-      if (staleIds.length > 0) {
-        const delStale = await supabase
-          .from("board_results")
-          .delete()
-          .in("id", staleIds);
-        if (delStale.error) throw new Error(delStale.error.message);
+      );
+      const existingBrRes = await supabase
+        .from("board_results")
+        .select("id, round_id, board_no, ns_pair_id, ew_pair_id")
+        .eq("event_id", eventId)
+        .eq("day_no", dayNo);
+      if (!existingBrRes.error && existingBrRes.data) {
+        const staleIds = existingBrRes.data
+          .filter((row) => {
+            const rowRoundNo =
+              roundNoById.get(toNum(row.round_id)) ??
+              roundOffset +
+                Math.floor((toNum(row.board_no) - 1) / boardsPerRound) +
+                1;
+            if (!seenSessionRoundNos.has(rowRoundNo)) return false;
+            return !activeKeys.has(
+              `${row.board_no}:${row.ns_pair_id}:${row.ew_pair_id}`
+            );
+          })
+          .map((row) => toNum(row.id))
+          .filter((id) => id > 0);
+        if (staleIds.length > 0) {
+          const delStale = await supabase
+            .from("board_results")
+            .delete()
+            .in("id", staleIds);
+          if (delStale.error) throw new Error(delStale.error.message);
+        }
       }
     }
 
@@ -257,14 +282,12 @@ export async function POST(request: NextRequest) {
     const completedRoundLabels: string[] = [];
     const inProgressRoundLabels: string[] = [];
     const rsRowsAll: Record<string, unknown>[] = [];
-    const seenSessionRoundNos = new Set<number>();
     const staleRsIds: number[] = [];
 
     for (const summary of parsed.roundSummaries) {
       const overallRoundNo = roundOffset + summary.localRound;
       const roundObj = roundByNo.get(overallRoundNo);
       if (!roundObj) continue;
-      seenSessionRoundNos.add(overallRoundNo);
 
       const activePairIdsInRound = new Set<number>();
 
@@ -335,21 +358,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // If an in_progress round in this session had all its entries erased in Bridgemate,
-    // revert it to scheduled and clear its temporary live round_scores.
-    for (let rNo = session.roundStart; rNo <= session.roundEnd; rNo++) {
-      if (seenSessionRoundNos.has(rNo)) continue;
-      const roundObj = roundByNo.get(rNo);
-      if (roundObj && roundObj.status === "in_progress") {
-        for (const ex of existingRsByRound.get(roundObj.id) ?? []) {
-          staleRsIds.push(ex.id);
-        }
-        await supabase
-          .from("rounds")
-          .update({ status: "scheduled", imported_at: nowIso })
-          .eq("id", roundObj.id);
-      }
-    }
+    // Note: Rounds in this session that do NOT appear in `seenSessionRoundNos`
+    // are intentionally left untouched so mid-session continuation .bws files
+    // (starting at a later board range or initially 0 rows) never wipe earlier rounds.
 
     if (staleRsIds.length > 0) {
       const delRs = await supabase
