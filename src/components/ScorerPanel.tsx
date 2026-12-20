@@ -682,6 +682,14 @@ function ScoreImportSection({
   };
 
   const handleQuickFreezeRanking = async (freezeRound: number | null) => {
+    if (
+      freezeRound === null &&
+      !window.confirm(
+        `Yakin ingin MEMBUKA SEMUA RANKING publik ${event.name}? Pastikan sesi Check Score sudah selesai sebelum klasemen akhir dibuka ke publik.`
+      )
+    ) {
+      return;
+    }
     setSaving(true);
     setError("");
     try {
