@@ -76,10 +76,10 @@ export default function ScheduleView({
     const rr2Nos = activePairs
       .map((p) => p.rr2_pair_no ?? p.pair_no)
       .sort((a, b) => a - b);
-    const rr1Only = howellRoundRobin(rr1Nos, false);
+    const rr1Only = howellRoundRobin(rr1Nos, false, 1);
     if (event.rr_count < 2) return rr1Only;
     // Generate RR2 Complete Howell pairings using RR2 pair numbers (1..N)
-    const rr2Only = howellRoundRobin(rr2Nos, false).map((r, idx) => ({
+    const rr2Only = howellRoundRobin(rr2Nos, false, 2).map((r, idx) => ({
       ...r,
       rr: 2,
       overallRound: rr1Only.length + idx + 1,

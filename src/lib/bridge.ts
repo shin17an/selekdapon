@@ -208,7 +208,8 @@ export function bergerRoundRobin(
  */
 export function howellRoundRobin(
   pairNumbers: number[],
-  doubleRr = true
+  doubleRr = true,
+  rrOverride?: 1 | 2
 ): BergerRound[] {
   const n = pairNumbers.length;
   const sorted = [...pairNumbers].sort((a, b) => a - b);
@@ -216,6 +217,7 @@ export function howellRoundRobin(
   const buildSingleRr = (rr: number, overallOffset: number): BergerRound[] => {
     if (n === 12) {
       // 12-Pair 6-Table Complete Howell (Jeff Smith PairsScorer 8.1.4)
+      // RR1 Table 1 arrow-switch: R4..R9; RR2 Table 1 arrow-switch: R4, R5, R8, R9 (per Putra RR2 guide card)
       const p = (idx1Based: number) => sorted[idx1Based - 1];
       const cyc = (base: number, d: number) => p(((base - 1 + d) % 11) + 1);
       const rounds: BergerRound[] = [];
@@ -223,7 +225,10 @@ export function howellRoundRobin(
         const d = r - 1;
         const movingT1 = cyc(1, d);
         const stationary = p(12);
-        const t1ArrowSwitch = r >= 4 && r <= 9;
+        const t1ArrowSwitch =
+          rr === 2
+            ? r === 4 || r === 5 || r === 8 || r === 9
+            : r >= 4 && r <= 9;
         rounds.push({
           rr,
           roundInRr: r,
@@ -275,7 +280,7 @@ export function howellRoundRobin(
     }));
   };
 
-  const rr1 = buildSingleRr(1, 0);
+  const rr1 = buildSingleRr(rrOverride ?? 1, 0);
   if (!doubleRr) return rr1;
   const rr2 = buildSingleRr(2, rr1.length);
   return [...rr1, ...rr2];
