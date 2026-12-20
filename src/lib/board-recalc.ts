@@ -93,6 +93,16 @@ export async function recalculateBoardAndRound(params: {
     };
   });
 
+  const pureNpCount = parsedEntries.filter((e) => e.isPureNoPlay).length;
+  const effectiveTables = Math.max(1, expectedTables - pureNpCount);
+  // Per Jeff Smith PairsScorer: when a board has Pure No Play (NP) table(s),
+  // the board's top drops to the actual playing-table scale (e.g. 5->4 tables => Top 6).
+  // Artificial TD adjustments (40%/40%, etc.) still count as participating tables so Top stays 8/10 with Neuberg.
+  const boardTop =
+    pureNpCount > 0 && effectiveTables >= 2
+      ? (effectiveTables - 1) * 2
+      : topMp;
+
   const played = parsedEntries.filter(
     (e) =>
       !e.isPureNoPlay &&
@@ -114,11 +124,11 @@ export async function recalculateBoardAndRound(params: {
       mpEw = roundHalfUp(manualMpOverride.mpEw, 2);
     } else if (entry.isFixedAdjLabel) {
       // Preserve previously saved fixed TD MP adjustment when another table on this board is edited
-      mpNs = roundHalfUp(toNum(entry.row.mp_ns, topMp / 2), 2);
-      mpEw = roundHalfUp(toNum(entry.row.mp_ew, topMp / 2), 2);
+      mpNs = roundHalfUp(toNum(entry.row.mp_ns, boardTop / 2), 2);
+      mpEw = roundHalfUp(toNum(entry.row.mp_ew, boardTop / 2), 2);
     } else if (entry.adjusted) {
-      mpNs = roundHalfUp((entry.adjusted.nsPct / 100) * topMp, 2);
-      mpEw = roundHalfUp((entry.adjusted.ewPct / 100) * topMp, 2);
+      mpNs = roundHalfUp((entry.adjusted.nsPct / 100) * boardTop, 2);
+      mpEw = roundHalfUp((entry.adjusted.ewPct / 100) * boardTop, 2);
     } else {
       let rawMp = 0;
       for (const other of played) {
@@ -126,23 +136,23 @@ export async function recalculateBoardAndRound(params: {
         if (entry.row.ns_score > other.row.ns_score) rawMp += 2;
         else if (entry.row.ns_score === other.row.ns_score) rawMp += 1;
       }
-      if (nPlayed > 0 && nPlayed < expectedTables) {
-        mpNs = roundHalfUp(((rawMp + 1) * expectedTables) / nPlayed - 1, 2);
+      if (nPlayed > 0 && nPlayed < effectiveTables) {
+        mpNs = roundHalfUp(((rawMp + 1) * effectiveTables) / nPlayed - 1, 2);
       } else {
         mpNs = roundHalfUp(rawMp, 2);
       }
-      mpEw = roundHalfUp(topMp - mpNs, 2);
+      mpEw = roundHalfUp(boardTop - mpNs, 2);
     }
 
     const pctNs = entry.isPureNoPlay
       ? 0
-      : topMp > 0
-        ? roundHalfUp((mpNs / topMp) * 100, 2)
+      : boardTop > 0
+        ? roundHalfUp((mpNs / boardTop) * 100, 2)
         : 50;
     const pctEw = entry.isPureNoPlay
       ? 0
-      : topMp > 0
-        ? roundHalfUp((mpEw / topMp) * 100, 2)
+      : boardTop > 0
+        ? roundHalfUp((mpEw / boardTop) * 100, 2)
         : 50;
 
     return {
@@ -151,7 +161,7 @@ export async function recalculateBoardAndRound(params: {
       mp_ew: mpEw,
       pct_ns: pctNs,
       pct_ew: pctEw,
-      neuberg_top: topMp,
+      neuberg_top: boardTop,
     };
   });
 
@@ -181,7 +191,7 @@ export async function recalculateBoardAndRound(params: {
         .maybeSingle(),
       supabase
         .from("board_results")
-        .select("contract, ns_pair_id, ew_pair_id, mp_ns, mp_ew")
+        .select("contract, ns_pair_id, ew_pair_id, mp_ns, mp_ew, neuberg_top")
         .eq("round_id", roundId),
       supabase
         .from("round_scores")
@@ -197,21 +207,27 @@ export async function recalculateBoardAndRound(params: {
       existingAdj.set(toNum(row.pair_id), toNum(row.adjustment, 0));
     }
 
-    const pairAcc = new Map<number, { mp: number; boards: number; npCount: number }>();
+    const pairAcc = new Map<
+      number,
+      { mp: number; maxMp: number; boards: number; npCount: number }
+    >();
     for (const br of roundBrRes.data ?? []) {
       const nsId = toNum(br.ns_pair_id);
       const ewId = toNum(br.ew_pair_id);
       const pureNp = isPureNoPlayContract(br.contract);
+      const brTop = toNum(br.neuberg_top, topMp);
 
-      const ns = pairAcc.get(nsId) ?? { mp: 0, boards: 0, npCount: 0 };
-      const ew = pairAcc.get(ewId) ?? { mp: 0, boards: 0, npCount: 0 };
+      const ns = pairAcc.get(nsId) ?? { mp: 0, maxMp: 0, boards: 0, npCount: 0 };
+      const ew = pairAcc.get(ewId) ?? { mp: 0, maxMp: 0, boards: 0, npCount: 0 };
       if (pureNp) {
         ns.npCount += 1;
         ew.npCount += 1;
       } else {
         ns.mp += toNum(br.mp_ns, 0);
+        ns.maxMp += brTop;
         ns.boards += 1;
         ew.mp += toNum(br.mp_ew, 0);
+        ew.maxMp += brTop;
         ew.boards += 1;
       }
       pairAcc.set(nsId, ns);
@@ -225,7 +241,7 @@ export async function recalculateBoardAndRound(params: {
 
     const entries = Array.from(pairAcc.entries()).map(([pairId, acc]) => {
       const totalMp = roundHalfUp(acc.mp, 2);
-      const pairMax = acc.boards * topMp;
+      const pairMax = roundHalfUp(acc.maxMp, 2);
       const pctScore =
         pairMax > 0 ? roundHalfUp((totalMp / pairMax) * 100, 2) : 0;
       return {
@@ -233,6 +249,7 @@ export async function recalculateBoardAndRound(params: {
         boardsPlayed: acc.boards,
         npCount: acc.npCount,
         totalMp,
+        maxMp: pairMax,
         pctScore,
       };
     });
@@ -272,6 +289,7 @@ export async function recalculateBoardAndRound(params: {
           score: e.pctScore,
           secondary_score: e.totalMp,
           boards_played: e.boardsPlayed,
+          max_mp: e.maxMp,
           adjustment: existingAdj.get(e.pairId) ?? 0,
           rank_in_round: rankMap.get(e.pairId) ?? 1,
           note: liveNote,

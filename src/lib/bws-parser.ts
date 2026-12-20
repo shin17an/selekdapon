@@ -324,6 +324,13 @@ export function parseBridgemateBwsBuffer(
   const travellers: BwsTravellerRow[] = [];
 
   for (const [boardNo, entries] of byBoard.entries()) {
+    const pureNpCount = entries.filter((e) => e.parsed.isNoPlay).length;
+    const effectiveTables = Math.max(1, expectedTables - pureNpCount);
+    const boardTop =
+      pureNpCount > 0 && effectiveTables >= 2
+        ? (effectiveTables - 1) * 2
+        : topMp;
+
     const played = entries.filter(
       (e) => !e.parsed.adjusted && !e.parsed.isNoPlay
     );
@@ -343,8 +350,8 @@ export function parseBridgemateBwsBuffer(
         mpNs = 0;
         mpEw = 0;
       } else if (entry.parsed.adjusted) {
-        mpNs = roundHalfUp((entry.parsed.adjusted.nsPct / 100) * topMp, 2);
-        mpEw = roundHalfUp((entry.parsed.adjusted.ewPct / 100) * topMp, 2);
+        mpNs = roundHalfUp((entry.parsed.adjusted.nsPct / 100) * boardTop, 2);
+        mpEw = roundHalfUp((entry.parsed.adjusted.ewPct / 100) * boardTop, 2);
       } else {
         let rawMp = 0;
         for (const other of played) {
@@ -352,24 +359,24 @@ export function parseBridgemateBwsBuffer(
           if (entry.parsed.nsScore > other.parsed.nsScore) rawMp += 2;
           else if (entry.parsed.nsScore === other.parsed.nsScore) rawMp += 1;
         }
-        // Apply official WBF Neuberg formula when fewer than expectedTables played the board
-        if (nPlayed > 0 && nPlayed < expectedTables) {
-          mpNs = roundHalfUp(((rawMp + 1) * expectedTables) / nPlayed - 1, 2);
+        // Apply official WBF Neuberg formula when fewer than effectiveTables played the board
+        if (nPlayed > 0 && nPlayed < effectiveTables) {
+          mpNs = roundHalfUp(((rawMp + 1) * effectiveTables) / nPlayed - 1, 2);
         } else {
           mpNs = roundHalfUp(rawMp, 2);
         }
-        mpEw = roundHalfUp(topMp - mpNs, 2);
+        mpEw = roundHalfUp(boardTop - mpNs, 2);
       }
 
       const pctNs = entry.parsed.isNoPlay
         ? 0
-        : topMp > 0
-          ? roundHalfUp((mpNs / topMp) * 100, 2)
+        : boardTop > 0
+          ? roundHalfUp((mpNs / boardTop) * 100, 2)
           : 50;
       const pctEw = entry.parsed.isNoPlay
         ? 0
-        : topMp > 0
-          ? roundHalfUp((mpEw / topMp) * 100, 2)
+        : boardTop > 0
+          ? roundHalfUp((mpEw / boardTop) * 100, 2)
           : 50;
 
       travellers.push({
@@ -386,7 +393,7 @@ export function parseBridgemateBwsBuffer(
         mpEw,
         pctNs,
         pctEw,
-        neubergTop: topMp,
+        neubergTop: boardTop,
         isAdjusted: Boolean(entry.parsed.adjusted),
         isNoPlay: Boolean(entry.parsed.isNoPlay),
       });
@@ -417,15 +424,17 @@ export function parseBridgemateBwsBuffer(
   )) {
     const boardStart = (localRound - 1) * boardsPerRound + 1;
     const boardEnd = localRound * boardsPerRound;
-    const pairAcc = new Map<number, { mp: number; boards: number }>();
+    const pairAcc = new Map<number, { mp: number; maxMp: number; boards: number }>();
 
     for (const t of rTravs) {
-      const pNs = pairAcc.get(t.nsPairNo) ?? { mp: 0, boards: 0 };
-      const pEw = pairAcc.get(t.ewPairNo) ?? { mp: 0, boards: 0 };
+      const pNs = pairAcc.get(t.nsPairNo) ?? { mp: 0, maxMp: 0, boards: 0 };
+      const pEw = pairAcc.get(t.ewPairNo) ?? { mp: 0, maxMp: 0, boards: 0 };
       if (!t.isNoPlay) {
         pNs.mp += t.mpNs;
+        pNs.maxMp += t.neubergTop;
         pNs.boards += 1;
         pEw.mp += t.mpEw;
+        pEw.maxMp += t.neubergTop;
         pEw.boards += 1;
       }
       pairAcc.set(t.nsPairNo, pNs);
@@ -434,7 +443,7 @@ export function parseBridgemateBwsBuffer(
 
     const pairScoresRaw = Array.from(pairAcc.entries()).map(
       ([pairNo, acc]) => {
-        const pairMax = acc.boards * topMp;
+        const pairMax = roundHalfUp(acc.maxMp, 2);
         const totalMp = roundHalfUp(acc.mp, 2);
         const pctScore =
           pairMax > 0 ? roundHalfUp((totalMp / pairMax) * 100, 2) : 0;
@@ -442,14 +451,14 @@ export function parseBridgemateBwsBuffer(
           pairNo,
           boardsPlayed: acc.boards,
           totalMp,
-          maxMp: roundHalfUp(maxMpPerRound, 2),
+          maxMp: pairMax > 0 ? pairMax : roundHalfUp(maxMpPerRound, 2),
           pctScore,
         };
       }
     );
 
     const sorted = [...pairScoresRaw].sort(
-      (a, b) => b.totalMp - a.totalMp || a.pairNo - b.pairNo
+      (a, b) => b.pctScore - a.pctScore || b.totalMp - a.totalMp || a.pairNo - b.pairNo
     );
     const rankMap = new Map<number, number>();
     sorted.forEach((p, idx) => {

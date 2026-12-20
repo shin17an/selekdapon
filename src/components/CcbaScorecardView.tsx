@@ -154,9 +154,11 @@ export default function CcbaScorecardView({
         dir: null,
         totalMp: res.secondary_score ?? 0,
         maxMp:
-          res.boards_played && res.boards_played > 0
-            ? res.boards_played * event.neuberg_top
-            : event.max_mp_per_round,
+          res.max_mp !== null && res.max_mp !== undefined && res.max_mp >= 0
+            ? res.max_mp
+            : res.boards_played !== null && res.boards_played >= 0
+              ? res.boards_played * event.neuberg_top
+              : event.max_mp_per_round,
         pctOverride: res.net_score,
         mpHidden: false,
         boards: [],

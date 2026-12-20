@@ -293,9 +293,12 @@ export default function CcbaTravellerView({
                           </>
                         ) : (
                           <>
-                            {travellerRows.length} Meja • Neuberg Top{" "}
-                            {travellerRows[0]?.neuberg_top ?? event.neuberg_top} •
-                            Rata-rata NS Score:{" "}
+                            {travellerRows.length} Meja •{" "}
+                            {(travellerRows[0]?.neuberg_top ?? event.neuberg_top) <
+                            event.neuberg_top
+                              ? `Top ${travellerRows[0]?.neuberg_top} (Skala No Play)`
+                              : `Neuberg Top ${travellerRows[0]?.neuberg_top ?? event.neuberg_top}`}{" "}
+                            • Rata-rata NS Score:{" "}
                             <strong className="font-mono">
                               {avgNsScore > 0 ? `+${avgNsScore}` : avgNsScore}
                             </strong>

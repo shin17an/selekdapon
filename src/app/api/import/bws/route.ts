@@ -315,6 +315,7 @@ export async function POST(request: NextRequest) {
             score: ps.pctScore,
             secondary_score: ps.totalMp,
             boards_played: ps.boardsPlayed,
+            max_mp: ps.maxMp,
             adjustment: prevAdj,
             rank_in_round: ps.rankInRound,
             note: summary.isComplete

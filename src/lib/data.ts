@@ -180,6 +180,7 @@ export async function getEventDashboard(
       score: toNum(r.score, 0),
       secondary_score: toNullableNum(r.secondary_score),
       boards_played: toNullableNum(r.boards_played),
+      max_mp: toNullableNum(r.max_mp),
       adjustment: toNum(r.adjustment, 0),
       rank_in_round: toNullableNum(r.rank_in_round),
       note: String(r.note ?? ""),
