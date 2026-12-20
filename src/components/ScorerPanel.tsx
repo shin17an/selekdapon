@@ -3059,35 +3059,46 @@ function AdminLiveTravellerSection({
     [boardResults, selectedDayNo, selectedBoardNo]
   );
 
-  // Dynamic Actual Top (Neuberg OFF): compute exact board Top for preview when editing/adding an Adj/NP row
-  const isNormalPlayedRow = (r: (typeof selectedBoardRows)[number]) => {
-    const u = r.contract.trim().toUpperCase();
-    if (
-      isPureNoPlayContract(u) ||
-      u.startsWith("NP ") ||
-      u === "ADJ" ||
-      u.startsWith("ADJ ") ||
-      u.startsWith("PEN")
-    ) {
-      return false;
-    }
-    const p = parseCompactContractScore(r.board_no, r.contract, r.declarer);
-    return !p.adjusted && !p.isNoPlay;
-  };
+  // Jeff Smith Simple MP preview Top:
+  // - Pure No Play reduces effectiveTables (e.g. 5->4 => Top 6)
+  // - Artificial TD Adj (40%/40%, MP Fix, NP xx%/yy%) keeps effectiveTables (Top 8/10)
+  const expectedTablesCount = Math.max(
+    1,
+    Math.floor(pairs.filter((p) => p.is_active).length / 2)
+  );
 
   const previewAdjBoardTop = useMemo(() => {
-    const otherPlayed = selectedBoardRows.filter(
-      (r) => r.id !== editingId && isNormalPlayedRow(r)
+    const otherPureNp = selectedBoardRows.filter(
+      (r) => r.id !== editingId && isPureNoPlayContract(r.contract)
     ).length;
-    return otherPlayed >= 2 ? (otherPlayed - 1) * 2 : event.neuberg_top;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBoardRows, editingId, event.neuberg_top]);
+    const isEditingToPureNp = editMode === "no_play" && noPlayType === "pure";
+    const totalPureNp = otherPureNp + (isEditingToPureNp ? 1 : 0);
+    const eff = Math.max(1, expectedTablesCount - totalPureNp);
+    return totalPureNp > 0 && eff >= 2 ? (eff - 1) * 2 : event.neuberg_top;
+  }, [
+    selectedBoardRows,
+    editingId,
+    editMode,
+    noPlayType,
+    expectedTablesCount,
+    event.neuberg_top,
+  ]);
 
   const addAdjBoardTop = useMemo(() => {
-    const playedNow = selectedBoardRows.filter((r) => isNormalPlayedRow(r)).length;
-    return playedNow >= 2 ? (playedNow - 1) * 2 : event.neuberg_top;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBoardRows, event.neuberg_top]);
+    const existingPureNp = selectedBoardRows.filter((r) =>
+      isPureNoPlayContract(r.contract)
+    ).length;
+    const isAddingPureNp = addMode === "no_play" && addNpType === "pure";
+    const totalPureNp = existingPureNp + (isAddingPureNp ? 1 : 0);
+    const eff = Math.max(1, expectedTablesCount - totalPureNp);
+    return totalPureNp > 0 && eff >= 2 ? (eff - 1) * 2 : event.neuberg_top;
+  }, [
+    selectedBoardRows,
+    addMode,
+    addNpType,
+    expectedTablesCount,
+    event.neuberg_top,
+  ]);
 
   const activePairsSortedForSession = useMemo(() => {
     const getDispNo = (p: (typeof pairs)[number]) =>
@@ -4344,9 +4355,10 @@ function AdminLiveTravellerSection({
                                     </div>
                                   </div>
                                   <p className="text-[11px] text-slate-500">
-                                    Meja ini otomatis dikecualikan dari pembanding
-                                    meja lain — Top papan otomatis menyesuaikan jumlah
-                                    meja yang bermain (<strong>Top {previewAdjBoardTop}</strong>, Neuberg OFF).
+                                    Skema <strong>Simple MP (Jeff Smith)</strong>: Top
+                                    papan tetap <strong>Top {previewAdjBoardTop}</strong>{" "}
+                                    dan setiap meja lain yang bermain mendapat{" "}
+                                    <strong>+1 MP</strong> terhadap meja adjustment ini.
                                   </p>
                                 </div>
                               )}
@@ -4429,10 +4441,10 @@ function AdminLiveTravellerSection({
                                   </div>
                                   <p className="text-[11px] text-slate-500">
                                     Mendukung angka desimal seperti{" "}
-                                    <code className="font-mono">2.4</code> /{" "}
-                                    <code className="font-mono">2.4</code> MP
-                                    (40%/40% dari Top 6). Meja lain pada papan ini
-                                    otomatis memakai skala Top aktual (Neuberg OFF).
+                                    <code className="font-mono">3.2</code> /{" "}
+                                    <code className="font-mono">3.2</code> MP
+                                    (40%/40% dari Top 8). Meja lain pada papan ini
+                                    otomatis dihitung dengan skema Simple MP (+1 MP per meja Adj).
                                   </p>
                                 </div>
                               )}

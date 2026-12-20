@@ -93,6 +93,17 @@ export async function recalculateBoardAndRound(params: {
     };
   });
 
+  const pureNpCount = parsedEntries.filter((e) => e.isPureNoPlay).length;
+  const effectiveTables = Math.max(1, expectedTables - pureNpCount);
+  // Jeff Smith PairsScorer "Simple MP" mode:
+  // - Pure No Play (NP) removes table(s) from the board, dropping Top to (effectiveTables - 1) * 2 (e.g. 5->4 => Top 6).
+  // - Artificial TD Adjustments (e.g. 40%/40%) keep Top at (effectiveTables - 1) * 2 (e.g. Top 8) and award
+  //   each normally played table +1 MP (tie / half-point) for every non-played adjusted table (unplayedFactor = effectiveTables - nPlayed).
+  const boardTop =
+    pureNpCount > 0 && effectiveTables >= 2
+      ? (effectiveTables - 1) * 2
+      : topMp;
+
   const played = parsedEntries.filter(
     (e) =>
       !e.isPureNoPlay &&
@@ -101,12 +112,7 @@ export async function recalculateBoardAndRound(params: {
       !e.isManualOverride
   );
   const nPlayed = played.length;
-
-  // Neuberg OFF (Jeff Smith PairsScorer Actual Top mode):
-  // The board top always matches the actual number of playing tables: (nPlayed - 1) * 2
-  // (e.g. 5->4 played tables due to No Play or TD Adjustment => Top 6; 6->5 => Top 8).
-  // When nPlayed <= 1 (e.g. very first table mid-round), keep event topMp safely without dividing by 0.
-  const boardTop = nPlayed >= 2 ? (nPlayed - 1) * 2 : topMp;
+  const tieBonus = Math.max(0, effectiveTables - nPlayed);
 
   const updatedBoardRows = parsedEntries.map((entry) => {
     let mpNs = 0;
@@ -125,9 +131,6 @@ export async function recalculateBoardAndRound(params: {
     } else if (entry.adjusted) {
       mpNs = roundHalfUp((entry.adjusted.nsPct / 100) * boardTop, 2);
       mpEw = roundHalfUp((entry.adjusted.ewPct / 100) * boardTop, 2);
-    } else if (nPlayed === 1) {
-      mpNs = roundHalfUp(boardTop / 2, 2);
-      mpEw = roundHalfUp(boardTop - mpNs, 2);
     } else {
       let rawMp = 0;
       for (const other of played) {
@@ -135,7 +138,7 @@ export async function recalculateBoardAndRound(params: {
         if (entry.row.ns_score > other.row.ns_score) rawMp += 2;
         else if (entry.row.ns_score === other.row.ns_score) rawMp += 1;
       }
-      mpNs = roundHalfUp(rawMp, 2);
+      mpNs = roundHalfUp(rawMp + tieBonus, 2);
       mpEw = roundHalfUp(boardTop - mpNs, 2);
     }
 

@@ -324,12 +324,21 @@ export function parseBridgemateBwsBuffer(
   const travellers: BwsTravellerRow[] = [];
 
   for (const [boardNo, entries] of byBoard.entries()) {
+    const pureNpCount = entries.filter((e) => e.parsed.isNoPlay).length;
+    const effectiveTables = Math.max(1, expectedTables - pureNpCount);
+    // Jeff Smith PairsScorer "Simple MP":
+    // - Pure No Play drops board top to (effectiveTables - 1) * 2 (e.g. Top 6 for 4 of 5 tables)
+    // - Artificial Adj (e.g. 40%/40%) keeps Top 8/10 and adds +1 tie MP per adjusted/unplayed table
+    const boardTop =
+      pureNpCount > 0 && effectiveTables >= 2
+        ? (effectiveTables - 1) * 2
+        : topMp;
+
     const played = entries.filter(
       (e) => !e.parsed.adjusted && !e.parsed.isNoPlay
     );
     const nPlayed = played.length;
-    // Neuberg OFF (Jeff Smith Actual Top): board top = (nPlayed - 1) * 2 whenever >= 2 tables played
-    const boardTop = nPlayed >= 2 ? (nPlayed - 1) * 2 : topMp;
+    const tieBonus = Math.max(0, effectiveTables - nPlayed);
     const localRound = Math.floor((boardNo - 1) / boardsPerRound) + 1;
 
     for (const entry of entries) {
@@ -347,9 +356,6 @@ export function parseBridgemateBwsBuffer(
       } else if (entry.parsed.adjusted) {
         mpNs = roundHalfUp((entry.parsed.adjusted.nsPct / 100) * boardTop, 2);
         mpEw = roundHalfUp((entry.parsed.adjusted.ewPct / 100) * boardTop, 2);
-      } else if (nPlayed === 1) {
-        mpNs = roundHalfUp(boardTop / 2, 2);
-        mpEw = roundHalfUp(boardTop - mpNs, 2);
       } else {
         let rawMp = 0;
         for (const other of played) {
@@ -357,7 +363,7 @@ export function parseBridgemateBwsBuffer(
           if (entry.parsed.nsScore > other.parsed.nsScore) rawMp += 2;
           else if (entry.parsed.nsScore === other.parsed.nsScore) rawMp += 1;
         }
-        mpNs = roundHalfUp(rawMp, 2);
+        mpNs = roundHalfUp(rawMp + tieBonus, 2);
         mpEw = roundHalfUp(boardTop - mpNs, 2);
       }
 
