@@ -319,22 +319,14 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      const evRes = await supabase
-        .from("events")
-        .select("neuberg_top")
-        .eq("id", existing.event_id)
-        .single();
-      const topMp = toNum(evRes.data?.neuberg_top, existing.neuberg_top || 10);
       const cleanNsPct = roundHalfUp(pctNsVal, 2);
       const cleanEwPct = roundHalfUp(pctEwVal, 2);
       finalContract = `${cleanNsPct}%/${cleanEwPct}%`;
       finalDeclarer = "";
       finalNsScore = 0;
-      manualMpOverride = {
-        resultId: id,
-        mpNs: roundHalfUp((cleanNsPct / 100) * topMp, 2),
-        mpEw: roundHalfUp((cleanEwPct / 100) * topMp, 2),
-      };
+      // Leave manualMpOverride null so recalculateBoardAndRound computes exact
+      // percentage against the board's actual Top (e.g. 40% of Top 6 = 2.40 when Neuberg is OFF).
+      manualMpOverride = null;
     } else {
       const parsed = parseCompactContractScore(
         existing.board_no,

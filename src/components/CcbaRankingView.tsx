@@ -232,7 +232,7 @@ export default function CcbaRankingView({ data, onSelectPair }: Props) {
             <p className="text-[11px] text-slate-600">
               {pairs.filter((p) => p.is_active).length} Pasangan •{" "}
               {Math.max(0, ...activeStandings.map((s) => s.boardsPlayed))} Papan
-              Dimainkan • Neuberg Top {event.neuberg_top} ({event.max_mp_per_round}{" "}
+              Dimainkan • Top {event.neuberg_top} ({event.max_mp_per_round}{" "}
               MP/Ronde) • Klik pasangan untuk membuka Personal Scorecard
             </p>
           </div>

@@ -3059,6 +3059,36 @@ function AdminLiveTravellerSection({
     [boardResults, selectedDayNo, selectedBoardNo]
   );
 
+  // Dynamic Actual Top (Neuberg OFF): compute exact board Top for preview when editing/adding an Adj/NP row
+  const isNormalPlayedRow = (r: (typeof selectedBoardRows)[number]) => {
+    const u = r.contract.trim().toUpperCase();
+    if (
+      isPureNoPlayContract(u) ||
+      u.startsWith("NP ") ||
+      u === "ADJ" ||
+      u.startsWith("ADJ ") ||
+      u.startsWith("PEN")
+    ) {
+      return false;
+    }
+    const p = parseCompactContractScore(r.board_no, r.contract, r.declarer);
+    return !p.adjusted && !p.isNoPlay;
+  };
+
+  const previewAdjBoardTop = useMemo(() => {
+    const otherPlayed = selectedBoardRows.filter(
+      (r) => r.id !== editingId && isNormalPlayedRow(r)
+    ).length;
+    return otherPlayed >= 2 ? (otherPlayed - 1) * 2 : event.neuberg_top;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBoardRows, editingId, event.neuberg_top]);
+
+  const addAdjBoardTop = useMemo(() => {
+    const playedNow = selectedBoardRows.filter((r) => isNormalPlayedRow(r)).length;
+    return playedNow >= 2 ? (playedNow - 1) * 2 : event.neuberg_top;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBoardRows, event.neuberg_top]);
+
   const activePairsSortedForSession = useMemo(() => {
     const getDispNo = (p: (typeof pairs)[number]) =>
       selectedDayNo >= 3 && p.rr2_pair_no ? p.rr2_pair_no : p.pair_no;
@@ -3577,8 +3607,8 @@ function AdminLiveTravellerSection({
                   <p className="text-[11px] text-slate-600">
                     Papan dicatat sebagai <strong>NO PLAY (NP)</strong> dan{" "}
                     <strong>tidak dihitung ke jumlah papan &amp; Max MP</strong>{" "}
-                    kedua pasangan. Meja lain yang bermain otomatis mendapat{" "}
-                    <strong>Neuberg</strong>.
+                    kedua pasangan. Top papan otomatis menyesuaikan jumlah meja yang
+                    bermain (<strong>Top {addAdjBoardTop}</strong>, Neuberg OFF).
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -3641,18 +3671,18 @@ function AdminLiveTravellerSection({
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                          Konversi MP (Top {event.neuberg_top})
+                          Konversi MP (Top {addAdjBoardTop})
                         </label>
                         <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
                           NS{" "}
                           {(
                             ((Number(addPctNs) || 0) / 100) *
-                            event.neuberg_top
+                            addAdjBoardTop
                           ).toFixed(2)}{" "}
                           • EW{" "}
                           {(
                             ((Number(addPctEw) || 0) / 100) *
-                            event.neuberg_top
+                            addAdjBoardTop
                           ).toFixed(2)}
                         </div>
                       </div>
@@ -3771,7 +3801,7 @@ function AdminLiveTravellerSection({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
-                {addBusy ? "Menyimpan..." : "Simpan Baris & Hitung Neuberg"}
+                {addBusy ? "Menyimpan..." : "Simpan Baris & Hitung Ulang MP"}
               </button>
             </div>
           </form>
@@ -4088,8 +4118,8 @@ function AdminLiveTravellerSection({
                                     <p className="mt-0.5 text-[11px] text-slate-600">
                                       Pilih apakah papan dikecualikan murni dari jumlah papan kedua pasangan (
                                       <strong>NP Murni</strong>) atau diberikan{" "}
-                                      <strong>Skor Artifisial WBF Law 12C2</strong>. Meja lain pada papan ini otomatis
-                                      dihitung ulang dengan <strong>Neuberg</strong>.
+                                      <strong>Skor Artifisial WBF Law 12C2</strong>. Top papan otomatis menyesuaikan
+                                      jumlah meja yang bermain (<strong>Top {previewAdjBoardTop}</strong>, Neuberg OFF).
                                     </p>
                                   </div>
 
@@ -4188,18 +4218,18 @@ function AdminLiveTravellerSection({
                                         </div>
                                         <div>
                                           <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                            Konversi Otomatis (Top {event.neuberg_top})
+                                            Konversi Otomatis (Top {previewAdjBoardTop})
                                           </label>
                                           <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
                                             NS{" "}
                                             {(
                                               ((Number(editPctNs) || 0) / 100) *
-                                              event.neuberg_top
+                                              previewAdjBoardTop
                                             ).toFixed(2)}{" "}
                                             MP • EW{" "}
                                             {(
                                               ((Number(editPctEw) || 0) / 100) *
-                                              event.neuberg_top
+                                              previewAdjBoardTop
                                             ).toFixed(2)}{" "}
                                             MP
                                           </div>
@@ -4296,18 +4326,18 @@ function AdminLiveTravellerSection({
                                     </div>
                                     <div>
                                       <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                        Konversi Otomatis (Top {event.neuberg_top})
+                                        Konversi Otomatis (Top {previewAdjBoardTop})
                                       </label>
                                       <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
                                         NS{" "}
                                         {(
                                           ((Number(editPctNs) || 0) / 100) *
-                                          event.neuberg_top
+                                          previewAdjBoardTop
                                         ).toFixed(2)}{" "}
                                         MP • EW{" "}
                                         {(
                                           ((Number(editPctEw) || 0) / 100) *
-                                          event.neuberg_top
+                                          previewAdjBoardTop
                                         ).toFixed(2)}{" "}
                                         MP
                                       </div>
@@ -4315,8 +4345,8 @@ function AdminLiveTravellerSection({
                                   </div>
                                   <p className="text-[11px] text-slate-500">
                                     Meja ini otomatis dikecualikan dari pembanding
-                                    meja lain (Neuberg otomatis diterapkan ke meja
-                                    lainnya pada papan ini).
+                                    meja lain — Top papan otomatis menyesuaikan jumlah
+                                    meja yang bermain (<strong>Top {previewAdjBoardTop}</strong>, Neuberg OFF).
                                   </p>
                                 </div>
                               )}
@@ -4340,13 +4370,13 @@ function AdminLiveTravellerSection({
                                     </div>
                                     <div>
                                       <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                        MP Fix NS (Top {event.neuberg_top})
+                                        MP Fix NS (Top {previewAdjBoardTop})
                                       </label>
                                       <input
                                         type="number"
                                         step="0.01"
                                         min={0}
-                                        max={event.neuberg_top}
+                                        max={previewAdjBoardTop}
                                         value={editMpNs}
                                         onChange={(e) =>
                                           setEditMpNs(e.target.value)
@@ -4357,13 +4387,13 @@ function AdminLiveTravellerSection({
                                     </div>
                                     <div>
                                       <label className="block text-[10px] font-bold text-slate-600 uppercase">
-                                        MP Fix EW (Top {event.neuberg_top})
+                                        MP Fix EW (Top {previewAdjBoardTop})
                                       </label>
                                       <input
                                         type="number"
                                         step="0.01"
                                         min={0}
-                                        max={event.neuberg_top}
+                                        max={previewAdjBoardTop}
                                         value={editMpEw}
                                         onChange={(e) =>
                                           setEditMpEw(e.target.value)
@@ -4378,18 +4408,18 @@ function AdminLiveTravellerSection({
                                       </label>
                                       <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
                                         NS{" "}
-                                        {event.neuberg_top > 0
+                                        {previewAdjBoardTop > 0
                                           ? (
                                               ((Number(editMpNs) || 0) /
-                                                event.neuberg_top) *
+                                                previewAdjBoardTop) *
                                               100
                                             ).toFixed(1)
                                           : "0.0"}
                                         % • EW{" "}
-                                        {event.neuberg_top > 0
+                                        {previewAdjBoardTop > 0
                                           ? (
                                               ((Number(editMpEw) || 0) /
-                                                event.neuberg_top) *
+                                                previewAdjBoardTop) *
                                               100
                                             ).toFixed(1)
                                           : "0.0"}
@@ -4399,10 +4429,10 @@ function AdminLiveTravellerSection({
                                   </div>
                                   <p className="text-[11px] text-slate-500">
                                     Mendukung angka desimal seperti{" "}
-                                    <code className="font-mono">3.2</code> /{" "}
-                                    <code className="font-mono">3.2</code> MP
-                                    (40%/40% dari Top 8). Meja lain pada papan ini
-                                    otomatis dihitung ulang dengan Neuberg.
+                                    <code className="font-mono">2.4</code> /{" "}
+                                    <code className="font-mono">2.4</code> MP
+                                    (40%/40% dari Top 6). Meja lain pada papan ini
+                                    otomatis memakai skala Top aktual (Neuberg OFF).
                                   </p>
                                 </div>
                               )}
