@@ -49,7 +49,7 @@ export default function BridgeTournamentApp({
       if (!silent) setRefreshing(true);
       try {
         const res = await fetch(`/api/dashboard?event=${targetEvent}`, {
-          cache: "no-store",
+          cache: silent ? "default" : "no-cache",
         });
         if (res.ok) {
           const json = (await res.json()) as EventDashboardData;
@@ -77,9 +77,19 @@ export default function BridgeTournamentApp({
 
   useEffect(() => {
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       fetchDashboard(eventId, true);
-    }, 15000);
-    return () => clearInterval(timer);
+    }, 30000);
+    const onVisible = () => {
+      if (!document.hidden) {
+        fetchDashboard(eventId, true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [eventId, fetchDashboard]);
 
   const handleSelectPair = (pairNo: number) => {

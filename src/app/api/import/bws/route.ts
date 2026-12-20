@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
 import { parseBridgemateBwsBuffer } from "@/lib/bws-parser";
@@ -127,7 +128,13 @@ export async function POST(request: NextRequest) {
     }
 
     const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const rawBuffer = Buffer.from(arrayBuffer);
+    const isGzip =
+      (rawBuffer.length >= 2 && rawBuffer[0] === 0x1f && rawBuffer[1] === 0x8b) ||
+      String(formData.get("compressed") ?? "").trim().toLowerCase() === "gzip";
+    const buffer = isGzip
+      ? zlib.gunzipSync(rawBuffer, { maxOutputLength: MAX_BWS_BYTES })
+      : rawBuffer;
 
     const parsed = parseBridgemateBwsBuffer(buffer, {
       expectedTables,

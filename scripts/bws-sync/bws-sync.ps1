@@ -3,7 +3,7 @@ param(
   [string]$EventId = "putra",
   [string]$BwsPath = "",
   [int]$DayNo = 0,
-  [int]$IntervalSec = 10,
+  [int]$IntervalSec = 20,
   [string]$ApiUrl = "https://selekdapon.vercel.app/api/import/bws"
 )
 
@@ -111,6 +111,22 @@ function Copy-FileSharedRead {
   }
 }
 
+function Compress-BytesGzip {
+  param([byte[]]$Data)
+  $ms = New-Object System.IO.MemoryStream
+  try {
+    $gz = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+    try {
+      $gz.Write($Data, 0, $Data.Length)
+    } finally {
+      $gz.Dispose()
+    }
+    return $ms.ToArray()
+  } finally {
+    $ms.Dispose()
+  }
+}
+
 function Send-BwsFile {
   param([string]$CopyPath, [string]$OrigName, [string]$EventId, [int]$DayNo, [string]$Url, [string]$Token, [bool]$FirstSync)
 
@@ -120,10 +136,12 @@ function Send-BwsFile {
     $client.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", $Token)
     $form = New-Object System.Net.Http.MultipartFormDataContent
     try {
-      $bytes = [System.IO.File]::ReadAllBytes($CopyPath)
-      $fileContent = New-Object System.Net.Http.ByteArrayContent(,$bytes)
-      $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse("application/octet-stream")
+      $rawBytes = [System.IO.File]::ReadAllBytes($CopyPath)
+      $gzBytes = Compress-BytesGzip -Data $rawBytes
+      $fileContent = New-Object System.Net.Http.ByteArrayContent(,$gzBytes)
+      $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse("application/gzip")
       $form.Add($fileContent, "file", $OrigName)
+      $form.Add((New-Object System.Net.Http.StringContent("gzip")), "compressed")
       $form.Add((New-Object System.Net.Http.StringContent($EventId)), "eventId")
       $form.Add((New-Object System.Net.Http.StringContent([string]$DayNo)), "dayNo")
       $form.Add((New-Object System.Net.Http.StringContent("1")), "autoCompleteRounds")
@@ -135,6 +153,8 @@ function Send-BwsFile {
         StatusCode = [int]$resp.StatusCode
         Ok = $resp.IsSuccessStatusCode
         Body = $body
+        RawKB = [math]::Round($rawBytes.Length / 1024, 1)
+        GzKB = [math]::Round($gzBytes.Length / 1024, 1)
       }
     } finally {
       $form.Dispose()
@@ -144,6 +164,7 @@ function Send-BwsFile {
   }
 }
 
+$lastStamp = ""
 $lastHash = ""
 $firstSync = $true
 
@@ -154,29 +175,37 @@ try {
       if (-not (Test-Path $BwsPath)) {
         Write-Host "[$ts] Menunggu file $BwsName..." -ForegroundColor Yellow
       } else {
-        Copy-FileSharedRead -Source $BwsPath -Dest $TempCopy
-        $hash = (Get-FileHash -Path $TempCopy -Algorithm SHA256).Hash
+        $fi = Get-Item $BwsPath
+        $stamp = "$($fi.LastWriteTimeUtc.Ticks):$($fi.Length)"
 
-        if ($hash -ne $lastHash) {
-          Write-Host "[$ts] Perubahan terdeteksi, mengirim $BwsName..." -ForegroundColor Cyan
-          $res = Send-BwsFile -CopyPath $TempCopy -OrigName $BwsName -EventId $EventId -DayNo $DayNo -Url $ApiUrl -Token $SyncKey -FirstSync $firstSync
+        if ($stamp -ne $lastStamp -or $firstSync) {
+          Copy-FileSharedRead -Source $BwsPath -Dest $TempCopy
+          $hash = (Get-FileHash -Path $TempCopy -Algorithm SHA256).Hash
 
-          if ($res.Ok) {
-            $lastHash = $hash
-            $firstSync = $false
-            try {
-              $json = $res.Body | ConvertFrom-Json
-              Write-Host "[$ts] OK: $($json.message)" -ForegroundColor Green
-            } catch {
-              Write-Host "[$ts] OK (HTTP $($res.StatusCode))" -ForegroundColor Green
+          if ($hash -ne $lastHash) {
+            Write-Host "[$ts] Perubahan terdeteksi, mengirim $BwsName (GZip)..." -ForegroundColor Cyan
+            $res = Send-BwsFile -CopyPath $TempCopy -OrigName $BwsName -EventId $EventId -DayNo $DayNo -Url $ApiUrl -Token $SyncKey -FirstSync $firstSync
+
+            if ($res.Ok) {
+              $lastStamp = $stamp
+              $lastHash = $hash
+              $firstSync = $false
+              try {
+                $json = $res.Body | ConvertFrom-Json
+                Write-Host "[$ts] OK ($($res.RawKB) KB -> $($res.GzKB) KB): $($json.message)" -ForegroundColor Green
+              } catch {
+                Write-Host "[$ts] OK ($($res.RawKB) KB -> $($res.GzKB) KB, HTTP $($res.StatusCode))" -ForegroundColor Green
+              }
+            } else {
+              $errMsg = $res.Body
+              try {
+                $jErr = $res.Body | ConvertFrom-Json
+                if ($jErr.error) { $errMsg = $jErr.error }
+              } catch {}
+              Write-Host "[$ts] GAGAL (HTTP $($res.StatusCode)): $errMsg" -ForegroundColor Red
             }
           } else {
-            $errMsg = $res.Body
-            try {
-              $jErr = $res.Body | ConvertFrom-Json
-              if ($jErr.error) { $errMsg = $jErr.error }
-            } catch {}
-            Write-Host "[$ts] GAGAL (HTTP $($res.StatusCode)): $errMsg" -ForegroundColor Red
+            $lastStamp = $stamp
           }
         }
       }
