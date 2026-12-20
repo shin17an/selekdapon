@@ -1,5 +1,10 @@
 import MDBReader from "mdb-reader";
-import { calculateRawScore, isVulnerable, roundHalfUp } from "./bridge";
+import {
+  calculateRawScore,
+  isPureNoPlayContract,
+  isVulnerable,
+  roundHalfUp,
+} from "./bridge";
 
 export interface BwsTravellerRow {
   boardNo: number;
@@ -17,6 +22,7 @@ export interface BwsTravellerRow {
   pctEw: number;
   neubergTop: number;
   isAdjusted: boolean;
+  isNoPlay?: boolean;
 }
 
 export interface BwsRoundSummary {
@@ -110,6 +116,7 @@ function parseContractAndScore(
   declarer: string;
   nsScore: number;
   adjusted: { nsPct: number; ewPct: number } | null;
+  isNoPlay?: boolean;
 } {
   const contractRaw = String(contractRawInput ?? "").trim().toUpperCase();
   const resultRaw = String(resultRawInput ?? "").trim().toUpperCase();
@@ -120,15 +127,29 @@ function parseContractAndScore(
   const adj =
     parseAdjustedPct(contractRaw) ??
     parseAdjustedPct(resultRaw) ??
-    (remarks.toUpperCase().includes("NOT PLAYED")
-      ? { nsPct: 50, ewPct: 50 }
-      : null);
+    parseAdjustedPct(remarks);
   if (adj) {
     return {
       contract: contractRaw || resultRaw || "AVE",
       declarer: "",
       nsScore: 0,
       adjusted: adj,
+    };
+  }
+
+  // Pure No Play (Not Played in Bridgemate with no artificial % assigned)
+  if (
+    isPureNoPlayContract(contractRaw) ||
+    isPureNoPlayContract(resultRaw) ||
+    remarks.toUpperCase().includes("NOT PLAYED") ||
+    remarks.toUpperCase().includes("NO PLAY")
+  ) {
+    return {
+      contract: "NP",
+      declarer: "",
+      nsScore: 0,
+      adjusted: null,
+      isNoPlay: true,
     };
   }
 
@@ -303,7 +324,9 @@ export function parseBridgemateBwsBuffer(
   const travellers: BwsTravellerRow[] = [];
 
   for (const [boardNo, entries] of byBoard.entries()) {
-    const played = entries.filter((e) => !e.parsed.adjusted);
+    const played = entries.filter(
+      (e) => !e.parsed.adjusted && !e.parsed.isNoPlay
+    );
     const nPlayed = played.length;
     const localRound = Math.floor((boardNo - 1) / boardsPerRound) + 1;
 
@@ -316,7 +339,10 @@ export function parseBridgemateBwsBuffer(
       let mpNs = 0;
       let mpEw = 0;
 
-      if (entry.parsed.adjusted) {
+      if (entry.parsed.isNoPlay) {
+        mpNs = 0;
+        mpEw = 0;
+      } else if (entry.parsed.adjusted) {
         mpNs = roundHalfUp((entry.parsed.adjusted.nsPct / 100) * topMp, 2);
         mpEw = roundHalfUp((entry.parsed.adjusted.ewPct / 100) * topMp, 2);
       } else {
@@ -335,8 +361,16 @@ export function parseBridgemateBwsBuffer(
         mpEw = roundHalfUp(topMp - mpNs, 2);
       }
 
-      const pctNs = topMp > 0 ? roundHalfUp((mpNs / topMp) * 100, 2) : 50;
-      const pctEw = topMp > 0 ? roundHalfUp((mpEw / topMp) * 100, 2) : 50;
+      const pctNs = entry.parsed.isNoPlay
+        ? 0
+        : topMp > 0
+          ? roundHalfUp((mpNs / topMp) * 100, 2)
+          : 50;
+      const pctEw = entry.parsed.isNoPlay
+        ? 0
+        : topMp > 0
+          ? roundHalfUp((mpEw / topMp) * 100, 2)
+          : 50;
 
       travellers.push({
         boardNo,
@@ -354,6 +388,7 @@ export function parseBridgemateBwsBuffer(
         pctEw,
         neubergTop: topMp,
         isAdjusted: Boolean(entry.parsed.adjusted),
+        isNoPlay: Boolean(entry.parsed.isNoPlay),
       });
     }
   }
@@ -386,13 +421,14 @@ export function parseBridgemateBwsBuffer(
 
     for (const t of rTravs) {
       const pNs = pairAcc.get(t.nsPairNo) ?? { mp: 0, boards: 0 };
-      pNs.mp += t.mpNs;
-      pNs.boards += 1;
-      pairAcc.set(t.nsPairNo, pNs);
-
       const pEw = pairAcc.get(t.ewPairNo) ?? { mp: 0, boards: 0 };
-      pEw.mp += t.mpEw;
-      pEw.boards += 1;
+      if (!t.isNoPlay) {
+        pNs.mp += t.mpNs;
+        pNs.boards += 1;
+        pEw.mp += t.mpEw;
+        pEw.boards += 1;
+      }
+      pairAcc.set(t.nsPairNo, pNs);
       pairAcc.set(t.ewPairNo, pEw);
     }
 

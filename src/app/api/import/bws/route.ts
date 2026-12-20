@@ -223,7 +223,7 @@ export async function POST(request: NextRequest) {
       );
       const existingBrRes = await supabase
         .from("board_results")
-        .select("id, round_id, board_no, ns_pair_id, ew_pair_id")
+        .select("id, round_id, board_no, ns_pair_id, ew_pair_id, contract")
         .eq("event_id", eventId)
         .eq("day_no", dayNo);
       if (!existingBrRes.error && existingBrRes.data) {
@@ -235,6 +235,18 @@ export async function POST(request: NextRequest) {
                 Math.floor((toNum(row.board_no) - 1) / boardsPerRound) +
                 1;
             if (!seenSessionRoundNos.has(rowRoundNo)) return false;
+            // Preserve admin-recorded No Play / TD Adjustment rows that do not exist in Bridgemate
+            const cUpper = String(row.contract ?? "").trim().toUpperCase();
+            if (
+              cUpper === "NP" ||
+              cUpper === "NO PLAY" ||
+              cUpper.startsWith("NP ") ||
+              cUpper === "ADJ" ||
+              cUpper.startsWith("ADJ ") ||
+              cUpper.startsWith("PEN")
+            ) {
+              return false;
+            }
             return !activeKeys.has(
               `${row.board_no}:${row.ns_pair_id}:${row.ew_pair_id}`
             );

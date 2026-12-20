@@ -29,6 +29,7 @@ import {
   calculateRawScore,
   computeImpRescore,
   diffToImp,
+  isPureNoPlayContract,
   parseCompactContractScore,
   wbfContinuousVp,
   wbfDiscreteVp,
@@ -2990,8 +2991,10 @@ function AdminLiveTravellerSection({
   // Inline Traveller Score Editor state
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editMode, setEditMode] = useState<
-    "normal" | "mp_fix" | "pct_adj" | "arrow_switch"
+    "normal" | "no_play" | "mp_fix" | "pct_adj" | "arrow_switch"
   >("normal");
+  const [noPlayType, setNoPlayType] = useState<"pure" | "artificial">("pure");
+  const [applyNoPlayEntireRound, setApplyNoPlayEntireRound] = useState(false);
   const [editContract, setEditContract] = useState("");
   const [editDeclarer, setEditDeclarer] = useState("N");
   const [editLead, setEditLead] = useState("");
@@ -3006,23 +3009,40 @@ function AdminLiveTravellerSection({
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState("");
 
+  // Add Missing Table Row (No Play / TD Adj / Normal) state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [addNsPairId, setAddNsPairId] = useState<number>(0);
+  const [addEwPairId, setAddEwPairId] = useState<number>(0);
+  const [addMode, setAddMode] = useState<"no_play" | "pct_adj" | "normal">(
+    "no_play"
+  );
+  const [addNpType, setAddNpType] = useState<"pure" | "artificial">("pure");
+  const [addPctNs, setAddPctNs] = useState("50");
+  const [addPctEw, setAddPctEw] = useState("50");
+  const [addContract, setAddContract] = useState("");
+  const [addDeclarer, setAddDeclarer] = useState("N");
+  const [addLead, setAddLead] = useState("");
+  const [addEntireRound, setAddEntireRound] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+
   // Reset focus cleanly when switching between Putra and Putri
   useEffect(() => {
     setSelectedDayNo(initialFocus.dayNo);
     setSelectedBoardNo(initialFocus.boardNo);
     setEditingId(null);
+    setShowAddForm(false);
     setEditError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [event.id]);
 
-  // Optional 10-second live refresh inside this monitoring tab only (paused while editing!)
+  // Optional 10-second live refresh inside this monitoring tab only (paused while editing/adding!)
   useEffect(() => {
-    if (!autoRefresh || editingId !== null) return;
+    if (!autoRefresh || editingId !== null || showAddForm) return;
     const id = setInterval(() => {
       onRefresh().catch(() => {});
     }, 10000);
     return () => clearInterval(id);
-  }, [autoRefresh, editingId, onRefresh]);
+  }, [autoRefresh, editingId, showAddForm, onRefresh]);
 
   const pairById = useMemo(
     () => new Map(pairs.map((p) => [p.id, p])),
@@ -3039,6 +3059,85 @@ function AdminLiveTravellerSection({
     [boardResults, selectedDayNo, selectedBoardNo]
   );
 
+  const activePairsSortedForSession = useMemo(() => {
+    const getDispNo = (p: (typeof pairs)[number]) =>
+      selectedDayNo >= 3 && p.rr2_pair_no ? p.rr2_pair_no : p.pair_no;
+    return pairs
+      .filter((p) => p.is_active)
+      .sort((a, b) => getDispNo(a) - getDispNo(b));
+  }, [pairs, selectedDayNo]);
+
+  const missingPairsOnBoard = useMemo(() => {
+    const presentIds = new Set<number>();
+    for (const r of selectedBoardRows) {
+      presentIds.add(r.ns_pair_id);
+      presentIds.add(r.ew_pair_id);
+    }
+    return activePairsSortedForSession.filter((p) => !presentIds.has(p.id));
+  }, [activePairsSortedForSession, selectedBoardRows]);
+
+  const openAddNoPlayForm = () => {
+    setEditingId(null);
+    setEditError("");
+    const pool =
+      missingPairsOnBoard.length >= 2
+        ? missingPairsOnBoard
+        : activePairsSortedForSession;
+    setAddNsPairId(pool[0]?.id ?? 0);
+    setAddEwPairId(pool[1]?.id ?? 0);
+    setAddMode("no_play");
+    setAddNpType("pure");
+    setAddPctNs("50");
+    setAddPctEw("50");
+    setAddContract("");
+    setAddDeclarer("N");
+    setAddLead("");
+    setAddEntireRound(false);
+    setShowAddForm(true);
+  };
+
+  const handleSaveNewRow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addNsPairId || !addEwPairId || addNsPairId === addEwPairId) {
+      setEditError("Pilih dua pasangan NS dan EW yang berbeda.");
+      return;
+    }
+    setAddBusy(true);
+    setEditError("");
+    try {
+      const res = await fetch("/api/board-results", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          event_id: event.id,
+          day_no: selectedDayNo,
+          board_no: selectedBoardNo,
+          ns_pair_id: addNsPairId,
+          ew_pair_id: addEwPairId,
+          adj_mode: addMode,
+          no_play_type: addNpType,
+          apply_entire_round: addMode !== "normal" && addEntireRound,
+          contract: addContract,
+          declarer: addDeclarer,
+          lead_card: addLead,
+          pct_ns: Number(addPctNs.replace(",", ".")),
+          pct_ew: Number(addPctEw.replace(",", ".")),
+        }),
+      });
+      const json = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) {
+        setEditError(json.error ?? "Gagal menambahkan baris traveller.");
+        return;
+      }
+      setShowAddForm(false);
+      await onRefresh();
+    } catch {
+      setEditError("Gagal menghubungi server saat menambahkan baris meja.");
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
   const liveCalcPreview = useMemo(
     () => parseCompactContractScore(selectedBoardNo, editContract, editDeclarer),
     [selectedBoardNo, editContract, editDeclarer]
@@ -3046,11 +3145,30 @@ function AdminLiveTravellerSection({
 
   const startEditRow = (row: (typeof boardResults)[number]) => {
     const upper = row.contract.trim().toUpperCase();
+    const isPureNp = isPureNoPlayContract(upper);
+    const mNpPct = upper.match(/^NP\s+(\d+(?:\.\d+)?)%\/(\d+(?:\.\d+)?)%$/);
     const isPctAdj = /^\d+(\.\d+)?%\/\d+(\.\d+)?%$/.test(upper);
     const isMpAdj = upper === "ADJ" || upper.startsWith("ADJ ") || upper.startsWith("PEN");
 
+    setShowAddForm(false);
     setEditingId(row.id);
-    setEditMode(isPctAdj ? "pct_adj" : isMpAdj ? "mp_fix" : "normal");
+    if (isPureNp) {
+      setEditMode("no_play");
+      setNoPlayType("pure");
+      setEditPctNs("50");
+      setEditPctEw("50");
+    } else if (mNpPct) {
+      setEditMode("no_play");
+      setNoPlayType("artificial");
+      setEditPctNs(mNpPct[1]);
+      setEditPctEw(mNpPct[2]);
+    } else {
+      setEditMode(isPctAdj ? "pct_adj" : isMpAdj ? "mp_fix" : "normal");
+      setNoPlayType("pure");
+      setEditPctNs(String(row.pct_ns ?? 50));
+      setEditPctEw(String(row.pct_ew ?? 50));
+    }
+    setApplyNoPlayEntireRound(false);
     setEditContract(row.contract);
     setEditDeclarer(row.declarer || "N");
     setEditLead(row.lead_card || "");
@@ -3058,8 +3176,6 @@ function AdminLiveTravellerSection({
     setEditNsScore(String(row.ns_score));
     setEditMpNs(String(row.mp_ns ?? 0));
     setEditMpEw(String(row.mp_ew ?? 0));
-    setEditPctNs(String(row.pct_ns ?? 50));
-    setEditPctEw(String(row.pct_ew ?? 50));
     setSwapEntireRound(false);
     setFlipDeclarerCompass(false);
     setEditError("");
@@ -3076,6 +3192,9 @@ function AdminLiveTravellerSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           adj_mode: editMode,
+          no_play_type: editMode === "no_play" ? noPlayType : undefined,
+          apply_entire_round:
+            editMode === "no_play" && applyNoPlayEntireRound,
           contract:
             editMode === "mp_fix" ? editContract.trim() || "ADJ" : editContract,
           declarer: editDeclarer,
@@ -3292,12 +3411,371 @@ function AdminLiveTravellerSection({
               </span>
             </p>
           </div>
-          {editingId !== null && (
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
-              Auto-refresh dijeda saat edit
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {(editingId !== null || showAddForm) && (
+              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                Auto-refresh dijeda
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                showAddForm ? setShowAddForm(false) : openAddNoPlayForm()
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-slate-900"
+            >
+              {showAddForm ? (
+                <>
+                  <X className="h-3.5 w-3.5" />
+                  Tutup Form Tambah
+                </>
+              ) : (
+                <>
+                  <Plus className="h-3.5 w-3.5" />
+                  Tambah No Play / Skor Meja
+                </>
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Inline Add Missing Table Row (No Play / TD Adj / Normal) */}
+        {showAddForm && (
+          <form
+            onSubmit={handleSaveNewRow}
+            className="space-y-3 border-b border-indigo-200 bg-slate-50/90 px-4 py-3.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-slate-900">
+                  Tambah Baris Meja — Board {selectedBoardNo} (Sesi {selectedDayNo})
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Gunakan saat meja tidak menginput papan di Bridgemate (mis.{" "}
+                  <strong>No Play</strong> / waktu habis / WO) atau input manual TD.
+                </p>
+              </div>
+              {missingPairsOnBoard.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-900">
+                  Belum ada di Board {selectedBoardNo}:{" "}
+                  <strong>
+                    {missingPairsOnBoard
+                      .map((p) =>
+                        `#${selectedDayNo >= 3 && p.rr2_pair_no ? p.rr2_pair_no : p.pair_no}`
+                      )
+                      .join(", ")}
+                  </strong>
+                </div>
+              )}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                  Pasangan NS {selectedDayNo >= 3 ? "(No. RR2)" : "(No. RR1)"}
+                </label>
+                <select
+                  value={addNsPairId}
+                  onChange={(e) => setAddNsPairId(Number(e.target.value))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                  required
+                >
+                  <option value={0}>— Pilih NS —</option>
+                  {activePairsSortedForSession.map((p) => {
+                    const dNo =
+                      selectedDayNo >= 3 && p.rr2_pair_no
+                        ? p.rr2_pair_no
+                        : p.pair_no;
+                    const isMissing = missingPairsOnBoard.some(
+                      (m) => m.id === p.id
+                    );
+                    return (
+                      <option key={p.id} value={p.id}>
+                        #{dNo} {p.player1} / {p.player2}
+                        {isMissing ? " (belum ada)" : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                  Pasangan EW {selectedDayNo >= 3 ? "(No. RR2)" : "(No. RR1)"}
+                </label>
+                <select
+                  value={addEwPairId}
+                  onChange={(e) => setAddEwPairId(Number(e.target.value))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                  required
+                >
+                  <option value={0}>— Pilih EW —</option>
+                  {activePairsSortedForSession.map((p) => {
+                    const dNo =
+                      selectedDayNo >= 3 && p.rr2_pair_no
+                        ? p.rr2_pair_no
+                        : p.pair_no;
+                    const isMissing = missingPairsOnBoard.some(
+                      (m) => m.id === p.id
+                    );
+                    return (
+                      <option key={p.id} value={p.id}>
+                        #{dNo} {p.player1} / {p.player2}
+                        {isMissing ? " (belum ada)" : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                  Jenis Input
+                </label>
+                <select
+                  value={addMode}
+                  onChange={(e) =>
+                    setAddMode(
+                      e.target.value as "no_play" | "pct_adj" | "normal"
+                    )
+                  }
+                  className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-bold text-indigo-950"
+                >
+                  <option value="no_play">No Play (NP)</option>
+                  <option value="pct_adj">TD Adj: Persen (%)</option>
+                  <option value="normal">Kontrak Normal</option>
+                </select>
+              </div>
+            </div>
+
+            {addMode === "no_play" && (
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddNpType("pure")}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                      addNpType === "pure"
+                        ? "border-slate-800 bg-slate-800 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    NP Murni (Tidak Dihitung / Exclude Papan)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddNpType("artificial")}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                      addNpType === "artificial"
+                        ? "border-amber-700 bg-amber-700 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-amber-50"
+                    }`}
+                  >
+                    NP + Skor Artifisial WBF (Law 12C2)
+                  </button>
+                </div>
+
+                {addNpType === "pure" ? (
+                  <p className="text-[11px] text-slate-600">
+                    Papan dicatat sebagai <strong>NO PLAY (NP)</strong> dan{" "}
+                    <strong>tidak dihitung ke jumlah papan &amp; Max MP</strong>{" "}
+                    kedua pasangan. Meja lain yang bermain otomatis mendapat{" "}
+                    <strong>Neuberg</strong>.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase">
+                        Preset Law 12C2:
+                      </span>
+                      {[
+                        [50, 50, "Ave/Ave"],
+                        [40, 40, "Ave-/Ave-"],
+                        [60, 40, "Ave+/Ave-"],
+                        [40, 60, "Ave-/Ave+"],
+                        [50, 40, "Ave/Ave-"],
+                        [40, 50, "Ave-/Ave"],
+                        [0, 0, "0/0"],
+                      ].map(([nsP, ewP, lbl]) => (
+                        <button
+                          key={`${nsP}-${ewP}`}
+                          type="button"
+                          onClick={() => {
+                            setAddPctNs(String(nsP));
+                            setAddPctEw(String(ewP));
+                          }}
+                          className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-950 hover:bg-amber-100"
+                        >
+                          {nsP}%/{ewP}% ({lbl})
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                          NS (%)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          max={100}
+                          value={addPctNs}
+                          onChange={(e) => setAddPctNs(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                          EW (%)
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={0}
+                          max={100}
+                          value={addPctEw}
+                          onChange={(e) => setAddPctEw(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                          Konversi MP (Top {event.neuberg_top})
+                        </label>
+                        <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
+                          NS{" "}
+                          {(
+                            ((Number(addPctNs) || 0) / 100) *
+                            event.neuberg_top
+                          ).toFixed(2)}{" "}
+                          • EW{" "}
+                          {(
+                            ((Number(addPctEw) || 0) / 100) *
+                            event.neuberg_top
+                          ).toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {addMode === "pct_adj" && (
+              <div className="grid gap-3 rounded-xl border border-amber-200 bg-white p-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                    Persentase NS (%)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    max={100}
+                    value={addPctNs}
+                    onChange={(e) => setAddPctNs(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                    Persentase EW (%)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    max={100}
+                    value={addPctEw}
+                    onChange={(e) => setAddPctEw(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
+            {addMode === "normal" && (
+              <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                    Kontrak &amp; Hasil
+                  </label>
+                  <input
+                    type="text"
+                    value={addContract}
+                    onChange={(e) => setAddContract(e.target.value)}
+                    placeholder="4S=, 3NT+1, PASS"
+                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                    Declarer
+                  </label>
+                  <select
+                    value={addDeclarer}
+                    onChange={(e) => setAddDeclarer(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold"
+                  >
+                    <option value="N">N</option>
+                    <option value="S">S</option>
+                    <option value="E">E</option>
+                    <option value="W">W</option>
+                    <option value="">—</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                    Lead (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={addLead}
+                    onChange={(e) => setAddLead(e.target.value)}
+                    placeholder="HK, S2"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            {addMode !== "normal" && (
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] font-semibold text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={addEntireRound}
+                  onChange={(e) => setAddEntireRound(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-indigo-700"
+                />
+                Terapkan ke semua {event.boards_per_round} papan pada ronde ini
+                sekaligus (mis. 1 ronde penuh tidak dimainkan / WO)
+              </label>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                disabled={addBusy}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={addBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {addBusy ? "Menyimpan..." : "Simpan Baris & Hitung Neuberg"}
+              </button>
+            </div>
+          </form>
+        )}
 
         {editError && (
           <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800">
@@ -3359,7 +3837,17 @@ function AdminLiveTravellerSection({
                           </div>
                         </td>
                         <td className="px-3 py-2 font-mono font-bold text-slate-900">
-                          {row.contract}
+                          {isPureNoPlayContract(row.contract) ? (
+                            <span className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                              NO PLAY (NP)
+                            </span>
+                          ) : /^NP\s+/i.test(row.contract) ? (
+                            <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-900">
+                              {row.contract}
+                            </span>
+                          ) : (
+                            row.contract
+                          )}
                         </td>
                         <td className="px-2 py-2 text-center font-mono font-bold text-slate-700">
                           {row.declarer || "—"}
@@ -3369,17 +3857,29 @@ function AdminLiveTravellerSection({
                         </td>
                         <td
                           className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
-                            row.ns_score > 0
-                              ? "text-emerald-700"
-                              : row.ns_score < 0
-                                ? "text-rose-700"
-                                : "text-slate-600"
+                            isPureNoPlayContract(row.contract)
+                              ? "text-slate-400"
+                              : row.ns_score > 0
+                                ? "text-emerald-700"
+                                : row.ns_score < 0
+                                  ? "text-rose-700"
+                                  : "text-slate-600"
                           }`}
                         >
-                          {row.ns_score > 0 ? `+${row.ns_score}` : row.ns_score}
+                          {isPureNoPlayContract(row.contract)
+                            ? "—"
+                            : row.ns_score > 0
+                              ? `+${row.ns_score}`
+                              : row.ns_score}
                         </td>
                         <td className="px-3 py-2 text-right font-mono font-bold text-slate-800 tabular-nums">
-                          {row.mp_ns} / {row.mp_ew}
+                          {isPureNoPlayContract(row.contract) ? (
+                            <span className="text-[11px] font-semibold text-slate-500">
+                              NP (Exclude)
+                            </span>
+                          ) : (
+                            `${row.mp_ns} / ${row.mp_ew}`
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-right">
                           <div className="inline-flex items-center gap-1">
@@ -3425,7 +3925,7 @@ function AdminLiveTravellerSection({
                               onSubmit={handleSaveEditedRow}
                               className="space-y-3"
                             >
-                              {/* 3-Mode Selector: Kontrak Normal | TD Adj MP Fix | TD Adj Persen (%) */}
+                              {/* 5-Mode Selector: Normal | No Play | TD Adj Persen | TD Adj MP Fix | Arrow Switch */}
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="mr-1 text-[10px] font-bold text-slate-600 uppercase">
                                   Mode Edit:
@@ -3433,6 +3933,7 @@ function AdminLiveTravellerSection({
                                 {(
                                   [
                                     { id: "normal", label: "Skor Kontrak Normal" },
+                                    { id: "no_play", label: "No Play (NP)" },
                                     { id: "pct_adj", label: "TD Adj: Persen (%) / Penalti" },
                                     { id: "mp_fix", label: "TD Adj: MP Fix" },
                                     {
@@ -3576,6 +4077,157 @@ function AdminLiveTravellerSection({
                                     )}
                                   </div>
                                 </>
+                              )}
+
+                              {editMode === "no_play" && (
+                                <div className="space-y-3 rounded-xl border border-slate-300 bg-white p-3.5 text-xs">
+                                  <div>
+                                    <div className="font-bold text-slate-900">
+                                      TD Adjustment — Skema No Play (Papan Tidak Dimainkan)
+                                    </div>
+                                    <p className="mt-0.5 text-[11px] text-slate-600">
+                                      Pilih apakah papan dikecualikan murni dari jumlah papan kedua pasangan (
+                                      <strong>NP Murni</strong>) atau diberikan{" "}
+                                      <strong>Skor Artifisial WBF Law 12C2</strong>. Meja lain pada papan ini otomatis
+                                      dihitung ulang dengan <strong>Neuberg</strong>.
+                                    </p>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setNoPlayType("pure")}
+                                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                                        noPlayType === "pure"
+                                          ? "border-slate-800 bg-slate-800 text-white"
+                                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                                      }`}
+                                    >
+                                      NP Murni (Exclude Papan / Rata-rata Sendiri)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setNoPlayType("artificial")}
+                                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                                        noPlayType === "artificial"
+                                          ? "border-amber-700 bg-amber-700 text-white"
+                                          : "border-slate-300 bg-white text-slate-700 hover:bg-amber-50"
+                                      }`}
+                                    >
+                                      NP + Skor Artifisial WBF (Law 12C2)
+                                    </button>
+                                  </div>
+
+                                  {noPlayType === "pure" ? (
+                                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
+                                      Tersimpan sebagai <strong>NO PLAY (NP)</strong>. Jumlah papan dimainkan (
+                                      <code className="font-mono">boards_played</code>) &amp;{" "}
+                                      <code className="font-mono">Max MP</code> pasangan NS &amp; EW berkurang 1 papan
+                                      sehingga persentase akhir mereka dihitung murni dari papan yang benar-benar
+                                      dimainkan.
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-2.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-[10px] font-bold text-slate-500 uppercase">
+                                          Preset Law 12C2:
+                                        </span>
+                                        {[
+                                          [50, 50, "Ave/Ave"],
+                                          [40, 40, "Ave-/Ave-"],
+                                          [60, 40, "Ave+/Ave-"],
+                                          [40, 60, "Ave-/Ave+"],
+                                          [50, 40, "Ave/Ave-"],
+                                          [40, 50, "Ave-/Ave"],
+                                          [0, 0, "0/0"],
+                                        ].map(([nsP, ewP, lbl]) => (
+                                          <button
+                                            key={`${nsP}-${ewP}`}
+                                            type="button"
+                                            onClick={() => {
+                                              setEditPctNs(String(nsP));
+                                              setEditPctEw(String(ewP));
+                                            }}
+                                            className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-950 hover:bg-amber-100"
+                                          >
+                                            {nsP}%/{ewP}% ({lbl})
+                                          </button>
+                                        ))}
+                                      </div>
+
+                                      <div className="grid gap-3 sm:grid-cols-3">
+                                        <div>
+                                          <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                            Persentase NS (%)
+                                          </label>
+                                          <input
+                                            type="number"
+                                            step="0.01"
+                                            min={0}
+                                            max={100}
+                                            value={editPctNs}
+                                            onChange={(e) => setEditPctNs(e.target.value)}
+                                            className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                            required
+                                          />
+                                        </div>
+                                        <div>
+                                          <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                            Persentase EW (%)
+                                          </label>
+                                          <input
+                                            type="number"
+                                            step="0.01"
+                                            min={0}
+                                            max={100}
+                                            value={editPctEw}
+                                            onChange={(e) => setEditPctEw(e.target.value)}
+                                            className="mt-1 w-full rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900"
+                                            required
+                                          />
+                                        </div>
+                                        <div>
+                                          <label className="block text-[10px] font-bold text-slate-600 uppercase">
+                                            Konversi Otomatis (Top {event.neuberg_top})
+                                          </label>
+                                          <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-900">
+                                            NS{" "}
+                                            {(
+                                              ((Number(editPctNs) || 0) / 100) *
+                                              event.neuberg_top
+                                            ).toFixed(2)}{" "}
+                                            MP • EW{" "}
+                                            {(
+                                              ((Number(editPctEw) || 0) / 100) *
+                                              event.neuberg_top
+                                            ).toFixed(2)}{" "}
+                                            MP
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div className="border-t border-slate-200 pt-2.5 text-[11px]">
+                                    <label className="flex cursor-pointer items-start gap-2 font-semibold text-slate-800">
+                                      <input
+                                        type="checkbox"
+                                        checked={applyNoPlayEntireRound}
+                                        onChange={(e) =>
+                                          setApplyNoPlayEntireRound(e.target.checked)
+                                        }
+                                        className="mt-0.5 h-3.5 w-3.5 accent-indigo-700"
+                                      />
+                                      <span>
+                                        Terapkan No Play ke <strong>semua papan</strong>{" "}
+                                        pertemuan pasangan ini pada ronde ini sekaligus
+                                        <span className="block font-normal text-slate-500">
+                                          Centang jika kedua pasangan tidak memainkan seluruh ronde ini (WO / mundur).
+                                        </span>
+                                      </span>
+                                    </label>
+                                  </div>
+                                </div>
                               )}
 
                               {editMode === "pct_adj" && (

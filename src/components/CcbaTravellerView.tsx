@@ -2,6 +2,7 @@
 
 import React, { useMemo } from "react";
 import { ChevronLeft, ChevronRight, FileQuestion } from "lucide-react";
+import { isPureNoPlayContract } from "@/lib/bridge";
 import { getSessionByDayNo, getSessionsForEvent } from "@/lib/sessions";
 import type { EventDashboardData } from "@/lib/types";
 import { ContractDisplay, HandDiagramCard } from "./SuitHelpers";
@@ -119,10 +120,16 @@ export default function CcbaTravellerView({
   }, [travellerRows]);
 
   const avgNsScore = useMemo(() => {
-    if (travellerRows.length === 0) return 0;
+    const scored = travellerRows.filter(
+      (r) =>
+        !isPureNoPlayContract(r.contract) &&
+        !/^(NP\s|ADJ|PEN|AVE|A[+=-]|\d+(?:\.\d+)?%\/)/i.test(
+          r.contract.trim()
+        )
+    );
+    if (scored.length === 0) return 0;
     return Math.round(
-      travellerRows.reduce((acc, r) => acc + r.ns_score, 0) /
-        travellerRows.length
+      scored.reduce((acc, r) => acc + r.ns_score, 0) / scored.length
     );
   }, [travellerRows]);
 
@@ -344,12 +351,15 @@ export default function CcbaTravellerView({
                               activeSession.dayNo >= 3 && ewPair?.rr2_pair_no
                                 ? ewPair.rr2_pair_no
                                 : row.ew_pair_no;
+                            const isPureNp = isPureNoPlayContract(row.contract);
                             const isTopNs =
                               !isBoardMpHidden &&
+                              !isPureNp &&
                               row.pct_ns !== null &&
                               row.pct_ns >= 80;
                             const isTopEw =
                               !isBoardMpHidden &&
+                              !isPureNp &&
                               row.pct_ew !== null &&
                               row.pct_ew >= 80;
                             return (
@@ -413,24 +423,30 @@ export default function CcbaTravellerView({
                                       className={`px-2.5 py-2 text-right font-mono font-bold tabular-nums ${
                                         isTopNs
                                           ? "bg-emerald-50 text-emerald-800"
-                                          : "text-slate-900"
+                                          : isPureNp
+                                            ? "text-slate-400"
+                                            : "text-slate-900"
                                       }`}
                                     >
-                                      {row.mp_ns ?? "—"}
+                                      {isPureNp ? "—" : (row.mp_ns ?? "—")}
                                     </td>
                                     <td
                                       className={`px-2.5 py-2 text-right font-mono font-bold tabular-nums ${
                                         isTopEw
                                           ? "bg-emerald-50 text-emerald-800"
-                                          : "text-slate-900"
+                                          : isPureNp
+                                            ? "text-slate-400"
+                                            : "text-slate-900"
                                       }`}
                                     >
-                                      {row.mp_ew ?? "—"}
+                                      {isPureNp ? "—" : (row.mp_ew ?? "—")}
                                     </td>
                                     <td className="hidden px-2.5 py-2 text-right font-mono text-slate-600 tabular-nums sm:table-cell">
-                                      {row.pct_ns !== null
-                                        ? `${row.pct_ns.toFixed(1)}%`
-                                        : "—"}
+                                      {isPureNp
+                                        ? "NP"
+                                        : row.pct_ns !== null
+                                          ? `${row.pct_ns.toFixed(1)}%`
+                                          : "—"}
                                     </td>
                                   </>
                                 )}

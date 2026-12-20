@@ -13,6 +13,20 @@ export function ContractDisplay({ contract }: { contract: string }) {
       </span>
     );
   }
+  if (/^(NP|NO\s*PLAY|NOT\s*PLAYED)$/i.test(c)) {
+    return (
+      <span className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700">
+        NO PLAY
+      </span>
+    );
+  }
+  if (/^NP\s+/i.test(c)) {
+    return (
+      <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+        {c}
+      </span>
+    );
+  }
 
   // Match e.g. 3NT+2, 4S=, 6Hx-1, 2DXX=, 3C+1
   const m = c.match(/^([1-7])(NT|N|S|H|D|C)(.*)$/i);

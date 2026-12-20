@@ -2,6 +2,7 @@
 
 import React, { useMemo } from "react";
 import { ArrowLeft, ExternalLink, Info, Lock } from "lucide-react";
+import { isPureNoPlayContract } from "@/lib/bridge";
 import {
   getRoundNoForSessionBoard,
   getSessionForRoundNo,
@@ -110,13 +111,14 @@ export default function CcbaScorecardView({
       }
 
       const grp = byRound.get(roundNo)!;
-      const mp = isNs ? br.mp_ns : br.mp_ew;
-      const pct = isNs ? br.pct_ns : br.pct_ew;
+      const isPureNp = isPureNoPlayContract(br.contract);
+      const mp = isPureNp ? null : isNs ? br.mp_ns : br.mp_ew;
+      const pct = isPureNp ? null : isNs ? br.pct_ns : br.pct_ew;
       const pairScore = isNs ? br.ns_score : -br.ns_score;
 
-      if (br.mp_hidden || mp === null) {
+      if (br.mp_hidden || (!isPureNp && mp === null)) {
         grp.mpHidden = true;
-      } else {
+      } else if (!isPureNp && mp !== null) {
         grp.totalMp += mp;
         grp.maxMp += br.neuberg_top;
       }
@@ -542,17 +544,27 @@ export default function CcbaScorecardView({
                             </td>
                             <td
                               className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
-                                b.pairScore > 0
-                                  ? "text-emerald-700"
-                                  : b.pairScore < 0
-                                    ? "text-rose-600"
-                                    : "text-slate-500"
+                                isPureNoPlayContract(b.contract)
+                                  ? "text-slate-400"
+                                  : b.pairScore > 0
+                                    ? "text-emerald-700"
+                                    : b.pairScore < 0
+                                      ? "text-rose-600"
+                                      : "text-slate-500"
                               }`}
                             >
-                              {b.pairScore > 0 ? `+${b.pairScore}` : b.pairScore}
+                              {isPureNoPlayContract(b.contract)
+                                ? "—"
+                                : b.pairScore > 0
+                                  ? `+${b.pairScore}`
+                                  : b.pairScore}
                             </td>
                             <td className="px-3 py-2 text-right font-mono font-bold text-slate-900 tabular-nums">
-                              {b.mp !== null ? b.mp : "—"}
+                              {isPureNoPlayContract(b.contract)
+                                ? "NP"
+                                : b.mp !== null
+                                  ? b.mp
+                                  : "—"}
                             </td>
                             <td className="px-3 py-2 text-right">
                               {b.pct !== null ? (

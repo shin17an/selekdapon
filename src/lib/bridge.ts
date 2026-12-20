@@ -414,7 +414,7 @@ export function computeStandings(
         let boardsPlayed = 0;
         for (const res of pairResults) {
           boardsPlayed +=
-            res.boards_played !== null && res.boards_played > 0
+            res.boards_played !== null && res.boards_played >= 0
               ? res.boards_played
               : bpr;
         }
@@ -479,8 +479,30 @@ export function computeStandings(
 }
 
 /**
+ * Returns true if the contract represents a Pure No Play (board not played and
+ * excluded from the pair's boards_played / max MP, with Neuberg applied to other tables).
+ * Note: Artificial No Play such as "NP 50%/50%" or "NP 40%/40%" returns false because
+ * those award artificial MPs and count in boards_played per WBF Law 12C2.
+ */
+export function isPureNoPlayContract(
+  contract: string | null | undefined
+): boolean {
+  const u = String(contract ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+  return (
+    u === "NP" ||
+    u === "NO PLAY" ||
+    u === "NOT PLAYED" ||
+    u === "NOPLAY" ||
+    u === "NOTPLAYED"
+  );
+}
+
+/**
  * Parse a compact contract string such as "4S=", "3NT+1", "4Cx-2", "PASS",
- * "A+", "A=", "A-", or "60%/40%" and calculate the exact NS score using WBF rules.
+ * "NP", "NP 40%/40%", "A+", "A=", "A-", or "60%/40%" and calculate the exact NS score using WBF rules.
  */
 export function parseCompactContractScore(
   boardNo: number,
@@ -491,6 +513,7 @@ export function parseCompactContractScore(
   normalizedDeclarer: string;
   nsScore: number;
   adjusted: { nsPct: number; ewPct: number } | null;
+  isNoPlay?: boolean;
   valid: boolean;
 } {
   const raw = contractInput.trim().toUpperCase().replace(/\s+/g, "");
@@ -506,7 +529,19 @@ export function parseCompactContractScore(
     };
   }
 
-  // Adjusted / artificial scores (A+, A=, A-, 60/40, 60%/40%, AVE+/AVE-, ADJ, ADJ 40%/40%, PEN)
+  // Pure No Play (excluded from boards_played & Neuberg pool)
+  if (isPureNoPlayContract(contractInput)) {
+    return {
+      normalizedContract: "NP",
+      normalizedDeclarer: "",
+      nsScore: 0,
+      adjusted: null,
+      isNoPlay: true,
+      valid: true,
+    };
+  }
+
+  // Adjusted / artificial scores (A+, A=, A-, 60/40, 60%/40%, NP 40%/40%, AVE+/AVE-, ADJ, PEN)
   if (raw === "A+" || raw === "AVE+" || raw === "AVG+") {
     return {
       normalizedContract: "A+",
@@ -535,14 +570,17 @@ export function parseCompactContractScore(
     };
   }
   const mSplitPct = raw.match(
-    /^(?:ADJ|PEN|AVE|AVG)?\(?(\d+(?:\.\d+)?)%?[/-](\d+(?:\.\d+)?)%?\)?$/
+    /^(NP|NOPLAY|NOTPLAYED|ADJ|PEN|AVE|AVG)?\(?(\d+(?:\.\d+)?)%?[/-](\d+(?:\.\d+)?)%?\)?$/
   );
   if (mSplitPct) {
-    const a = Number(mSplitPct[1]);
-    const b = Number(mSplitPct[2]);
+    const prefix = mSplitPct[1] ?? "";
+    const a = Number(mSplitPct[2]);
+    const b = Number(mSplitPct[3]);
     if (a >= 0 && a <= 100 && b >= 0 && b <= 100) {
+      const isNpPrefix =
+        prefix === "NP" || prefix === "NOPLAY" || prefix === "NOTPLAYED";
       return {
-        normalizedContract: `${a}%/${b}%`,
+        normalizedContract: isNpPrefix ? `NP ${a}%/${b}%` : `${a}%/${b}%`,
         normalizedDeclarer: "",
         nsScore: 0,
         adjusted: { nsPct: a, ewPct: b },
@@ -550,23 +588,26 @@ export function parseCompactContractScore(
       };
     }
   }
-  const mSplitAvg = raw.match(/^(?:AVE|AVG|A)([+=-])[/-](?:AVE|AVG|A)([+=-])$/);
+  const mSplitAvg = raw.match(
+    /^(NP|NOPLAY|NOTPLAYED)?(?:AVE|AVG|A)([+=-])[/-](?:AVE|AVG|A)([+=-])$/
+  );
   if (mSplitAvg) {
     const toPct = (c: string) => (c === "+" ? 60 : c === "-" ? 40 : 50);
+    const isNpPrefix = Boolean(mSplitAvg[1]);
     return {
-      normalizedContract: `A${mSplitAvg[1]}/A${mSplitAvg[2]}`,
+      normalizedContract: isNpPrefix
+        ? `NP A${mSplitAvg[2]}/A${mSplitAvg[3]}`
+        : `A${mSplitAvg[2]}/A${mSplitAvg[3]}`,
       normalizedDeclarer: "",
       nsScore: 0,
-      adjusted: { nsPct: toPct(mSplitAvg[1]), ewPct: toPct(mSplitAvg[2]) },
+      adjusted: { nsPct: toPct(mSplitAvg[2]), ewPct: toPct(mSplitAvg[3]) },
       valid: true,
     };
   }
   if (
     raw === "ADJ" ||
     raw.startsWith("ADJ") ||
-    raw.startsWith("PEN") ||
-    raw === "NP" ||
-    raw === "NOTPLAYED"
+    raw.startsWith("PEN")
   ) {
     return {
       normalizedContract: contractInput.trim().toUpperCase() || "ADJ",
@@ -669,17 +710,17 @@ export interface ImpRescoreResult {
 function isNonPlayedAdjustedRow(br: BoardResultRow): boolean {
   const upper = String(br.contract ?? "").trim().toUpperCase();
   if (
+    isPureNoPlayContract(upper) ||
     upper === "ADJ" ||
     upper.startsWith("ADJ ") ||
     upper.startsWith("ADJ(") ||
     upper.startsWith("PEN") ||
-    upper === "NP" ||
-    upper === "NOT PLAYED"
+    upper.startsWith("NP ")
   ) {
     return true;
   }
   const parsed = parseCompactContractScore(br.board_no, br.contract, br.declarer);
-  return parsed.adjusted !== null;
+  return Boolean(parsed.isNoPlay || parsed.adjusted !== null);
 }
 
 /**
