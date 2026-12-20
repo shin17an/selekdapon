@@ -281,7 +281,7 @@ export async function PATCH(
     }
 
     const body = (await request.json()) as {
-      adj_mode?: "normal" | "mp_fix" | "pct_adj";
+      adj_mode?: "normal" | "mp_fix" | "pct_adj" | "arrow_switch";
       contract?: string;
       declarer?: string;
       lead_card?: string;
@@ -292,6 +292,9 @@ export async function PATCH(
       pct_ns?: number;
       pct_ew?: number;
       use_manual_mp?: boolean;
+      swap_ns_ew?: boolean;
+      swap_entire_round?: boolean;
+      flip_declarer_compass?: boolean;
     };
 
     const supabase = await getAdminSupabase();
@@ -311,7 +314,118 @@ export async function PATCH(
 
     const existing = existingRes.data as BoardResultDbRow;
     const adjMode =
-      body.adj_mode ?? (body.use_manual_mp ? "mp_fix" : "normal");
+      body.adj_mode ??
+      (body.swap_ns_ew
+        ? "arrow_switch"
+        : body.use_manual_mp
+          ? "mp_fix"
+          : "normal");
+
+    // Dedicated Arrow Switch handler: swap ns_pair_id <-> ew_pair_id (1 board or entire table's round!)
+    if (adjMode === "arrow_switch") {
+      const swapEntireRound = Boolean(body.swap_entire_round);
+      const flipCompass = Boolean(body.flip_declarer_compass);
+      const compassMap: Record<string, string> = {
+        N: "E",
+        E: "N",
+        S: "W",
+        W: "S",
+      };
+
+      let targetRows: BoardResultDbRow[] = [existing];
+      if (swapEntireRound && existing.round_id) {
+        const sameMatchRes = await supabase
+          .from("board_results")
+          .select("*")
+          .eq("event_id", existing.event_id)
+          .eq("day_no", existing.day_no)
+          .eq("round_id", existing.round_id)
+          .eq("ns_pair_id", existing.ns_pair_id)
+          .eq("ew_pair_id", existing.ew_pair_id);
+        if (sameMatchRes.error) throw new Error(sameMatchRes.error.message);
+        if (sameMatchRes.data && sameMatchRes.data.length > 0) {
+          targetRows = sameMatchRes.data as BoardResultDbRow[];
+        }
+      }
+
+      const affectedBoards = new Set<number>();
+      for (const row of targetRows) {
+        const newNsId = toNum(row.ew_pair_id);
+        const newEwId = toNum(row.ns_pair_id);
+
+        // Guard against duplicate swapped row on same board
+        const dupRes = await supabase
+          .from("board_results")
+          .select("id")
+          .eq("event_id", row.event_id)
+          .eq("day_no", row.day_no)
+          .eq("board_no", row.board_no)
+          .eq("ns_pair_id", newNsId)
+          .eq("ew_pair_id", newEwId)
+          .neq("id", row.id)
+          .maybeSingle();
+        if (dupRes.data) {
+          return NextResponse.json(
+            {
+              error: `Board ${row.board_no} sudah memiliki baris dengan posisi NS/EW tertukar tersebut.`,
+            },
+            { status: 409 }
+          );
+        }
+
+        const updatePayload: Record<string, unknown> = {
+          ns_pair_id: newNsId,
+          ew_pair_id: newEwId,
+        };
+
+        if (flipCompass && row.declarer && compassMap[row.declarer.toUpperCase()]) {
+          const flippedDir = compassMap[row.declarer.toUpperCase()];
+          const recalc = parseCompactContractScore(
+            toNum(row.board_no),
+            row.contract,
+            flippedDir
+          );
+          if (recalc.valid && !recalc.adjusted) {
+            updatePayload.declarer = recalc.normalizedDeclarer;
+            updatePayload.ns_score = recalc.nsScore;
+          } else {
+            updatePayload.declarer = flippedDir;
+            updatePayload.ns_score = -toNum(row.ns_score, 0);
+          }
+        }
+
+        const upd = await supabase
+          .from("board_results")
+          .update(updatePayload)
+          .eq("id", row.id);
+        if (upd.error) throw new Error(upd.error.message);
+        affectedBoards.add(toNum(row.board_no));
+      }
+
+      const sortedBoards = Array.from(affectedBoards).sort((a, b) => a - b);
+      for (const bNo of sortedBoards) {
+        await recalculateBoardAndRound({
+          eventId: existing.event_id,
+          dayNo: toNum(existing.day_no, 1),
+          boardNo: bNo,
+          roundId: existing.round_id ? toNum(existing.round_id) : null,
+        });
+      }
+
+      await supabase.from("import_logs").insert({
+        event_id: existing.event_id,
+        round_id: existing.round_id,
+        source_type: "admin_arrow_switch",
+        filename: `Arrow Switch B${sortedBoards[0]}${sortedBoards.length > 1 ? `–B${sortedBoards[sortedBoards.length - 1]}` : ""} (Sesi ${existing.day_no})`,
+        rows_imported: targetRows.length,
+        summary: `Arrow Switch NS↔EW pada ${targetRows.length} papan (B${sortedBoards.join(", B")})${flipCompass ? " + putar Declarer N↔E/S↔W" : ""} • MP & klasemen dihitung ulang`,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        message: `Arrow Switch (tukar NS ↔ EW) berhasil diterapkan pada ${targetRows.length} papan (Board ${sortedBoards.join(", ")}) dan seluruh MP + klasemen otomatis dihitung ulang.`,
+      });
+    }
 
     const contractInput =
       body.contract !== undefined ? String(body.contract).trim() : existing.contract;

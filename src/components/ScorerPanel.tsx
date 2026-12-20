@@ -2970,9 +2970,9 @@ function AdminLiveTravellerSection({
 
   // Inline Traveller Score Editor state
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [editMode, setEditMode] = useState<"normal" | "mp_fix" | "pct_adj">(
-    "normal"
-  );
+  const [editMode, setEditMode] = useState<
+    "normal" | "mp_fix" | "pct_adj" | "arrow_switch"
+  >("normal");
   const [editContract, setEditContract] = useState("");
   const [editDeclarer, setEditDeclarer] = useState("N");
   const [editLead, setEditLead] = useState("");
@@ -2982,6 +2982,8 @@ function AdminLiveTravellerSection({
   const [editMpEw, setEditMpEw] = useState("5");
   const [editPctNs, setEditPctNs] = useState("50");
   const [editPctEw, setEditPctEw] = useState("50");
+  const [swapEntireRound, setSwapEntireRound] = useState(false);
+  const [flipDeclarerCompass, setFlipDeclarerCompass] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState("");
 
@@ -3039,6 +3041,8 @@ function AdminLiveTravellerSection({
     setEditMpEw(String(row.mp_ew ?? 0));
     setEditPctNs(String(row.pct_ns ?? 50));
     setEditPctEw(String(row.pct_ew ?? 50));
+    setSwapEntireRound(false);
+    setFlipDeclarerCompass(false);
     setEditError("");
   };
 
@@ -3063,6 +3067,10 @@ function AdminLiveTravellerSection({
           mp_ew: Number(editMpEw.replace(",", ".")),
           pct_ns: Number(editPctNs.replace(",", ".")),
           pct_ew: Number(editPctEw.replace(",", ".")),
+          swap_ns_ew: editMode === "arrow_switch",
+          swap_entire_round: editMode === "arrow_switch" && swapEntireRound,
+          flip_declarer_compass:
+            editMode === "arrow_switch" && flipDeclarerCompass,
         }),
       });
       const json = (await res.json()) as { error?: string; message?: string };
@@ -3408,6 +3416,10 @@ function AdminLiveTravellerSection({
                                     { id: "normal", label: "Skor Kontrak Normal" },
                                     { id: "pct_adj", label: "TD Adj: Persen (%) / Penalti" },
                                     { id: "mp_fix", label: "TD Adj: MP Fix" },
+                                    {
+                                      id: "arrow_switch",
+                                      label: "Arrow Switch (Tukar NS ↔ EW)",
+                                    },
                                   ] as const
                                 ).map((m) => (
                                   <button
@@ -3721,6 +3733,99 @@ function AdminLiveTravellerSection({
                                     (40%/40% dari Top 8). Meja lain pada papan ini
                                     otomatis dihitung ulang dengan Neuberg.
                                   </p>
+                                </div>
+                              )}
+
+                              {editMode === "arrow_switch" && (
+                                <div className="space-y-3 rounded-xl border border-indigo-200 bg-white p-3.5 text-xs">
+                                  <div>
+                                    <div className="font-bold text-indigo-950">
+                                      Arrow Switch — Pemain Duduk Tertukar (NS ↔ EW)
+                                    </div>
+                                    <p className="mt-0.5 text-[11px] text-slate-600">
+                                      Menukar posisi pasangan NS dan EW sehingga pasangan yang
+                                      sebenarnya memegang kartu NS menerima skor &amp; MP NS,
+                                      dan pasangan yang memegang kartu EW menerima skor &amp; MP EW.
+                                    </p>
+                                  </div>
+
+                                  <div className="grid gap-2 sm:grid-cols-2">
+                                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                                      <div className="text-[10px] font-bold text-slate-500 uppercase">
+                                        Sebelum (Saat Ini)
+                                      </div>
+                                      <div className="mt-1 font-semibold text-[#16447a]">
+                                        NS #{dispNs}{" "}
+                                        <span className="font-normal text-slate-700">
+                                          {ns ? `${ns.player1} / ${ns.player2}` : ""}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-slate-600">
+                                        EW #{dispEw}{" "}
+                                        {ew ? `${ew.player1} / ${ew.player2}` : ""}
+                                      </div>
+                                    </div>
+
+                                    <div className="rounded-lg border border-emerald-300 bg-emerald-50/70 px-3 py-2">
+                                      <div className="text-[10px] font-bold text-emerald-800 uppercase">
+                                        Sesudah Arrow Switch
+                                      </div>
+                                      <div className="mt-1 font-semibold text-emerald-900">
+                                        NS #{dispEw}{" "}
+                                        <span className="font-normal text-slate-800">
+                                          {ew ? `${ew.player1} / ${ew.player2}` : ""}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-slate-700">
+                                        EW #{dispNs}{" "}
+                                        {ns ? `${ns.player1} / ${ns.player2}` : ""}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="space-y-1.5 border-t border-slate-200 pt-2.5 text-[11px]">
+                                    <label className="flex cursor-pointer items-start gap-2 font-semibold text-slate-800">
+                                      <input
+                                        type="checkbox"
+                                        checked={swapEntireRound}
+                                        onChange={(e) =>
+                                          setSwapEntireRound(e.target.checked)
+                                        }
+                                        className="mt-0.5 h-3.5 w-3.5 accent-indigo-700"
+                                      />
+                                      <span>
+                                        Terapkan ke <strong>semua papan</strong>{" "}
+                                        pertemuan pasangan ini pada ronde ini sekaligus
+                                        <span className="block font-normal text-slate-500">
+                                          Centang jika kedua pasangan duduk tertukar
+                                          sepanjang ronde (bukan hanya 1 papan ini).
+                                        </span>
+                                      </span>
+                                    </label>
+
+                                    <label className="flex cursor-pointer items-start gap-2 font-semibold text-slate-800">
+                                      <input
+                                        type="checkbox"
+                                        checked={flipDeclarerCompass}
+                                        onChange={(e) =>
+                                          setFlipDeclarerCompass(e.target.checked)
+                                        }
+                                        className="mt-0.5 h-3.5 w-3.5 accent-indigo-700"
+                                      />
+                                      <span>
+                                        Sekaligus putar arah Declarer (
+                                        <code className="font-mono">
+                                          N↔E, S↔W
+                                        </code>
+                                        ) &amp; hitung ulang skor sesuai arah baru
+                                        <span className="block font-normal text-slate-500">
+                                          Biarkan tidak dicentang jika input Declarer di
+                                          Bridgemate sudah mengikuti arah kartu/papan
+                                          (kasus Arrow Switch normal).
+                                        </span>
+                                      </span>
+                                    </label>
+                                  </div>
                                 </div>
                               )}
 
