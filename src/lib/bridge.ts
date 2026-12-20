@@ -1,4 +1,6 @@
+import { getRoundNoForSessionBoard } from "./sessions";
 import type {
+  BoardResultRow,
   EventConfig,
   PairRoundResult,
   PairRow,
@@ -634,5 +636,280 @@ export function parseCompactContractScore(
     nsScore,
     adjusted: null,
     valid: true,
+  };
+}
+
+export type ImpScoringMode =
+  | "cross_imp"
+  | "butler_standard"
+  | "butler_trimmed";
+
+export interface ImpStandingRow {
+  rank: number;
+  isTied: boolean;
+  pair: PairRow;
+  mpRank: number | null;
+  mpPct: number | null;
+  rankDiff: number | null; // mpRank - impRank (> 0 means stronger in IMP than MP)
+  boardsPlayed: number;
+  totalImp: number; // Cross-IMP average sum OR Butler IMP sum
+  rawCrossTotal: number; // Sum of all pairwise IMPs (Cross-IMP mode)
+  impPerBoard: number;
+  roundImp: Record<number, number>; // keyed by round_no
+}
+
+export interface ImpRescoreResult {
+  mode: ImpScoringMode;
+  boardsScored: number;
+  adjustedSkipped: number;
+  scoredRoundNos: number[];
+  standings: ImpStandingRow[];
+}
+
+function isNonPlayedAdjustedRow(br: BoardResultRow): boolean {
+  const upper = String(br.contract ?? "").trim().toUpperCase();
+  if (
+    upper === "ADJ" ||
+    upper.startsWith("ADJ ") ||
+    upper.startsWith("ADJ(") ||
+    upper.startsWith("PEN") ||
+    upper === "NP" ||
+    upper === "NOT PLAYED"
+  ) {
+    return true;
+  }
+  const parsed = parseCompactContractScore(br.board_no, br.contract, br.declarer);
+  return parsed.adjusted !== null;
+}
+
+/**
+ * Pure read-only IMP rescoring engine (WBF Cross-IMP, Butler Standard Datum,
+ * and Butler Trimmed Datum) computed directly from board_results without
+ * touching any database records or official Matchpoints standings.
+ */
+export function computeImpRescore(params: {
+  event: EventConfig;
+  pairs: PairRow[];
+  rounds: RoundRow[];
+  boardResults: BoardResultRow[];
+  mpStandings: StandingRow[];
+  mode: ImpScoringMode;
+  rrFilter?: "all" | 1 | 2;
+}): ImpRescoreResult {
+  const {
+    event,
+    pairs,
+    rounds,
+    boardResults,
+    mpStandings,
+    mode,
+    rrFilter = "all",
+  } = params;
+
+  const roundByNo = new Map<number, RoundRow>();
+  for (const r of rounds) roundByNo.set(r.round_no, r);
+
+  const mpByPairId = new Map<number, { rank: number; pct: number }>();
+  for (const s of mpStandings) {
+    mpByPairId.set(s.pair.id, { rank: s.rank, pct: s.totalScore });
+  }
+
+  // Group board results by (day_no, board_no)
+  const byBoard = new Map<string, { roundNo: number; rows: BoardResultRow[] }>();
+  const scoredRoundSet = new Set<number>();
+
+  for (const br of boardResults) {
+    const rNo = getRoundNoForSessionBoard(
+      event.id,
+      br.day_no,
+      br.board_no,
+      event.boards_per_round
+    );
+    const rd = roundByNo.get(rNo);
+    if (rrFilter !== "all" && rd && rd.rr_number !== rrFilter) continue;
+
+    const key = `${br.day_no}:${br.board_no}`;
+    let grp = byBoard.get(key);
+    if (!grp) {
+      grp = { roundNo: rNo, rows: [] };
+      byBoard.set(key, grp);
+    }
+    grp.rows.push(br);
+  }
+
+  const accByPair = new Map<
+    number,
+    {
+      totalImp: number;
+      rawCrossTotal: number;
+      boardsPlayed: number;
+      roundImp: Map<number, number>;
+    }
+  >();
+
+  for (const p of pairs) {
+    if (!p.is_active) continue;
+    accByPair.set(p.id, {
+      totalImp: 0,
+      rawCrossTotal: 0,
+      boardsPlayed: 0,
+      roundImp: new Map<number, number>(),
+    });
+  }
+
+  let boardsScored = 0;
+  let adjustedSkipped = 0;
+
+  for (const grp of byBoard.values()) {
+    const played: BoardResultRow[] = [];
+    for (const row of grp.rows) {
+      if (isNonPlayedAdjustedRow(row)) {
+        adjustedSkipped++;
+      } else {
+        played.push(row);
+      }
+    }
+    const n = played.length;
+    if (n < 2) continue;
+
+    boardsScored++;
+    scoredRoundSet.add(grp.roundNo);
+
+    if (mode === "cross_imp") {
+      const denom = n - 1;
+      for (const row of played) {
+        let rawSum = 0;
+        for (const other of played) {
+          if (other === row) continue;
+          rawSum += diffToImp(row.ns_score - other.ns_score);
+        }
+        const avgImp = rawSum / denom;
+
+        const nsAcc = accByPair.get(row.ns_pair_id);
+        if (nsAcc) {
+          nsAcc.totalImp += avgImp;
+          nsAcc.rawCrossTotal += rawSum;
+          nsAcc.boardsPlayed += 1;
+          nsAcc.roundImp.set(
+            grp.roundNo,
+            (nsAcc.roundImp.get(grp.roundNo) ?? 0) + avgImp
+          );
+        }
+        const ewAcc = accByPair.get(row.ew_pair_id);
+        if (ewAcc) {
+          ewAcc.totalImp -= avgImp;
+          ewAcc.rawCrossTotal -= rawSum;
+          ewAcc.boardsPlayed += 1;
+          ewAcc.roundImp.set(
+            grp.roundNo,
+            (ewAcc.roundImp.get(grp.roundNo) ?? 0) - avgImp
+          );
+        }
+      }
+    } else {
+      // Butler IMP (Standard Datum or Trimmed Datum)
+      const sortedScores = played
+        .map((r) => r.ns_score)
+        .sort((a, b) => a - b);
+      const datumPool =
+        mode === "butler_trimmed" && sortedScores.length >= 4
+          ? sortedScores.slice(1, sortedScores.length - 1)
+          : sortedScores;
+      const mean =
+        datumPool.reduce((sum, v) => sum + v, 0) / datumPool.length;
+      // WBF Datum: rounded to nearest 10 (half-up)
+      const datum = roundHalfUp(mean / 10, 0) * 10;
+
+      for (const row of played) {
+        const nsImp = diffToImp(row.ns_score - datum);
+        const nsAcc = accByPair.get(row.ns_pair_id);
+        if (nsAcc) {
+          nsAcc.totalImp += nsImp;
+          nsAcc.rawCrossTotal += nsImp;
+          nsAcc.boardsPlayed += 1;
+          nsAcc.roundImp.set(
+            grp.roundNo,
+            (nsAcc.roundImp.get(grp.roundNo) ?? 0) + nsImp
+          );
+        }
+        const ewAcc = accByPair.get(row.ew_pair_id);
+        if (ewAcc) {
+          ewAcc.totalImp -= nsImp;
+          ewAcc.rawCrossTotal -= nsImp;
+          ewAcc.boardsPlayed += 1;
+          ewAcc.roundImp.set(
+            grp.roundNo,
+            (ewAcc.roundImp.get(grp.roundNo) ?? 0) - nsImp
+          );
+        }
+      }
+    }
+  }
+
+  const rows = pairs
+    .filter((p) => p.is_active)
+    .map((pair) => {
+      const acc = accByPair.get(pair.id)!;
+      const totalImp = roundHalfUp(acc.totalImp, 2);
+      const rawCrossTotal = roundHalfUp(acc.rawCrossTotal, 0);
+      const impPerBoard =
+        acc.boardsPlayed > 0
+          ? roundHalfUp(acc.totalImp / acc.boardsPlayed, 2)
+          : 0;
+      const roundImpObj: Record<number, number> = {};
+      for (const [rNo, val] of acc.roundImp.entries()) {
+        roundImpObj[rNo] = roundHalfUp(val, 2);
+      }
+      const mpInfo = mpByPairId.get(pair.id);
+      return {
+        pair,
+        mpRank: mpInfo?.rank ?? null,
+        mpPct: mpInfo?.pct ?? null,
+        boardsPlayed: acc.boardsPlayed,
+        totalImp,
+        rawCrossTotal,
+        impPerBoard,
+        roundImp: roundImpObj,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.totalImp - a.totalImp ||
+        b.rawCrossTotal - a.rawCrossTotal ||
+        a.pair.pair_no - b.pair.pair_no
+    );
+
+  // Assign standard competition ranking (1, 2, 3, 4=, 4=, 6)
+  const ranks: number[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    if (
+      i > 0 &&
+      Math.abs(rows[i].totalImp - rows[i - 1].totalImp) <= 1e-6 &&
+      rows[i].boardsPlayed > 0
+    ) {
+      ranks.push(ranks[i - 1]);
+    } else {
+      ranks.push(i + 1);
+    }
+  }
+  const rankCounts = new Map<number, number>();
+  for (const r of ranks) rankCounts.set(r, (rankCounts.get(r) ?? 0) + 1);
+
+  const standings: ImpStandingRow[] = rows.map((r, i) => {
+    const rank = ranks[i];
+    return {
+      ...r,
+      rank,
+      isTied: (rankCounts.get(rank) ?? 1) > 1,
+      rankDiff: r.mpRank !== null ? r.mpRank - rank : null,
+    };
+  });
+
+  return {
+    mode,
+    boardsScored,
+    adjustedSkipped,
+    scoredRoundNos: Array.from(scoredRoundSet).sort((a, b) => a - b),
+    standings,
   };
 }

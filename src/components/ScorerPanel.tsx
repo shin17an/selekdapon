@@ -3,9 +3,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  BarChart3,
   Calculator,
   CheckCircle2,
   ClipboardPaste,
+  Download,
   Edit3,
   FileSpreadsheet,
   FileUp,
@@ -25,10 +27,12 @@ import {
 import {
   boardInfo,
   calculateRawScore,
+  computeImpRescore,
   diffToImp,
   parseCompactContractScore,
   wbfContinuousVp,
   wbfDiscreteVp,
+  type ImpScoringMode,
 } from "@/lib/bridge";
 import {
   generateSampleUsebioXml,
@@ -56,6 +60,7 @@ interface Props {
 type AdminTab =
   | "scores"
   | "live_traveller"
+  | "imp_rescore"
   | "pairs"
   | "settings"
   | "password"
@@ -181,6 +186,11 @@ export default function ScorerPanel({
                 label: "Monitor Traveller Live",
                 icon: Layers,
               },
+              {
+                id: "imp_rescore",
+                label: "Simulasi IMP",
+                icon: BarChart3,
+              },
               { id: "pairs", label: "Kelola Pasangan", icon: Users },
               {
                 id: "settings",
@@ -240,6 +250,7 @@ export default function ScorerPanel({
           onRefresh={() => onDataMutated("Data Traveller live diperbarui.")}
         />
       )}
+      {tab === "imp_rescore" && <AdminImpRescoreSection data={data} />}
       {tab === "pairs" && (
         <PairsManagementSection data={data} onDataMutated={onDataMutated} />
       )}
@@ -3868,6 +3879,415 @@ function AdminLiveTravellerSection({
             </table>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 6. ADMIN-ONLY READ-ONLY IMP RESCORING (CROSS-IMP & BUTLER IMP)
+ * ========================================================================== */
+function AdminImpRescoreSection({ data }: { data: EventDashboardData }) {
+  const { event, pairs, rounds, boardResults, standings: mpStandings } = data;
+  const [impMode, setImpMode] = useState<ImpScoringMode>("cross_imp");
+  const [rrFilter, setRrFilter] = useState<"all" | 1 | 2>("all");
+  const [onlyCompleted, setOnlyCompleted] = useState<boolean>(true);
+
+  const roundByNo = useMemo(
+    () => new Map(rounds.map((r) => [r.round_no, r])),
+    [rounds]
+  );
+
+  const filteredBoardResults = useMemo(() => {
+    if (!onlyCompleted) return boardResults;
+    const completedIds = new Set(
+      rounds.filter((r) => r.status === "completed").map((r) => r.id)
+    );
+    return boardResults.filter(
+      (br) => br.round_id !== null && completedIds.has(br.round_id)
+    );
+  }, [boardResults, rounds, onlyCompleted]);
+
+  const result = useMemo(
+    () =>
+      computeImpRescore({
+        event,
+        pairs,
+        rounds,
+        boardResults: filteredBoardResults,
+        mpStandings,
+        mode: impMode,
+        rrFilter,
+      }),
+    [event, pairs, rounds, filteredBoardResults, mpStandings, impMode, rrFilter]
+  );
+
+  const isRr2Active = useMemo(
+    () => rounds.some((r) => r.rr_number === 2 && r.status !== "scheduled"),
+    [rounds]
+  );
+
+  const formatSigned = (val: number, decimals = 2) => {
+    const fixed = val.toFixed(decimals);
+    if (val > 0) return `+${fixed}`;
+    return fixed;
+  };
+
+  const modeMeta: Record<
+    ImpScoringMode,
+    { title: string; subtitle: string; totalHeader: string }
+  > = {
+    cross_imp: {
+      title: "Cross-IMP (Standar WBF / GABSI)",
+      subtitle:
+        "Membandingkan tiap meja 1-lawan-1 terhadap semua meja lain pada papan yang sama, lalu dirata-rata per pembanding (Σ IMP / (N−1)).",
+      totalHeader: "Avg Cross-IMP",
+    },
+    butler_standard: {
+      title: "Butler IMP (Standard Datum)",
+      subtitle:
+        "Datum = rata-rata skor NS seluruh meja (dibulatkan ke kelipatan 10 terdekat), lalu tiap meja dihitung diffToImp(skor − datum).",
+      totalHeader: "Total Butler IMP",
+    },
+    butler_trimmed: {
+      title: "Butler IMP (Trimmed Datum)",
+      subtitle:
+        "Datum = rata-rata skor NS setelah membuang 1 skor tertinggi & 1 skor terendah (jika ≥ 4 meja), dibulatkan ke kelipatan 10 terdekat.",
+      totalHeader: "Total Butler IMP",
+    },
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      "Rank_IMP",
+      "Rank_MP_Resmi",
+      "Selisih_Rank",
+      "Pair_RR1",
+      "Pair_RR2",
+      "Pasangan",
+      "Boards",
+      ...result.scoredRoundNos.map(
+        (rNo) => roundByNo.get(rNo)?.label ?? `R${rNo}`
+      ),
+      "IMP_Per_Board",
+      ...(impMode === "cross_imp" ? ["Raw_Cross_IMP"] : []),
+      impMode === "cross_imp" ? "Avg_Cross_IMP" : "Total_Butler_IMP",
+      "MP_Pct_Resmi",
+    ];
+
+    const rows = result.standings.map((s) => [
+      s.isTied ? `${s.rank}=` : s.rank,
+      s.mpRank ?? "",
+      s.rankDiff !== null
+        ? s.rankDiff > 0
+          ? `+${s.rankDiff}`
+          : s.rankDiff
+        : "",
+      s.pair.pair_no,
+      s.pair.rr2_pair_no ?? s.pair.pair_no,
+      `"${s.pair.player1} & ${s.pair.player2}"`,
+      s.boardsPlayed,
+      ...result.scoredRoundNos.map((rNo) =>
+        s.roundImp[rNo] !== undefined ? s.roundImp[rNo].toFixed(2) : ""
+      ),
+      s.impPerBoard.toFixed(2),
+      ...(impMode === "cross_imp" ? [s.rawCrossTotal.toFixed(0)] : []),
+      s.totalImp.toFixed(2),
+      s.mpPct !== null ? s.mpPct.toFixed(2) : "",
+    ]);
+
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `simulasi-${impMode}-${event.id}-${rrFilter === "all" ? "total" : `RR${rrFilter}`}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Control Banner */}
+      <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-bold text-indigo-950">
+              <BarChart3 className="h-4 w-4 text-indigo-700" />
+              <span>
+                Simulasi Penskoran Ulang IMP — Khusus Panel Admin ({event.name})
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-indigo-900/80">
+              Dihitung <strong>100% read-only</strong> dari data mentah Traveller
+              di database — <strong>tidak mengubah</strong> skor resmi Matchpoints
+              (MP%) maupun tampilan web publik.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={result.standings.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-800 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV ({impMode === "cross_imp" ? "Cross-IMP" : "Butler"})
+          </button>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-indigo-200/80 pt-3">
+          {/* IMP Mode Selector */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "cross_imp", label: "Cross-IMP (WBF)" },
+                { id: "butler_standard", label: "Butler IMP (Standard Datum)" },
+                { id: "butler_trimmed", label: "Butler IMP (Trimmed Datum)" },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setImpMode(m.id)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                  impMode === m.id
+                    ? "border-indigo-700 bg-indigo-700 text-white shadow-2xs"
+                    : "border-indigo-200 bg-white text-indigo-900 hover:bg-indigo-100"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {/* RR & Completed Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-indigo-200 bg-white p-0.5 text-xs">
+              {(
+                [
+                  { id: "all", label: "Semua (RR1+RR2)" },
+                  { id: 1, label: "RR1 Saja" },
+                  { id: 2, label: "RR2 Saja" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={String(f.id)}
+                  type="button"
+                  onClick={() => setRrFilter(f.id)}
+                  className={`rounded-md px-2.5 py-1 font-semibold ${
+                    rrFilter === f.id
+                      ? "bg-[#16447a] text-white"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={onlyCompleted}
+                onChange={(e) => setOnlyCompleted(e.target.checked)}
+                className="h-3.5 w-3.5 accent-indigo-700"
+              />
+              Hanya ronde selesai
+            </label>
+          </div>
+        </div>
+      </div>
+
+      {/* Main IMP Standings Comparison Table */}
+      <div className="overflow-hidden rounded-2xl border border-[#c9d7e8] bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#c9d7e8] bg-[#e9f1fb] px-4 py-2.5">
+          <div>
+            <h3 className="text-sm font-bold text-[#102f54]">
+              {modeMeta[impMode].title} — {event.name} (
+              {result.scoredRoundNos.length} Ronde • {result.boardsScored} Papan)
+            </h3>
+            <p className="text-[11px] text-slate-600">
+              {modeMeta[impMode].subtitle}
+              {result.adjustedSkipped > 0
+                ? ` (${result.adjustedSkipped} baris TD Adjustment dikecualikan dari pembanding IMP.)`
+                : ""}
+            </p>
+          </div>
+          <span className="rounded-lg bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-[#16447a]">
+            Kuota Lolos: Top {event.qualify_count}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-[#b9cde4] bg-[#16447a] text-[11px] font-bold text-white uppercase">
+                <th className="w-14 px-2.5 py-2.5 text-center">Rank</th>
+                <th className="w-24 px-2 py-2.5 text-center">vs MP Resmi</th>
+                <th className="w-16 px-2 py-2.5 text-center">Pair</th>
+                <th className="min-w-48 px-3 py-2.5">Pasangan</th>
+                <th className="w-12 px-2 py-2.5 text-center">Bds</th>
+                {result.scoredRoundNos.map((rNo) => (
+                  <th
+                    key={rNo}
+                    className="px-2 py-2.5 text-center font-mono whitespace-nowrap"
+                    title={roundByNo.get(rNo)?.label ?? `R${rNo}`}
+                  >
+                    R{rNo}
+                  </th>
+                ))}
+                <th className="w-20 px-2.5 py-2.5 text-right whitespace-nowrap">
+                  IMP/Bd
+                </th>
+                {impMode === "cross_imp" && (
+                  <th className="w-24 px-2.5 py-2.5 text-right whitespace-nowrap">
+                    Raw Cross
+                  </th>
+                )}
+                <th className="w-28 bg-[#0f335d] px-3 py-2.5 text-right whitespace-nowrap">
+                  {modeMeta[impMode].totalHeader}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/80">
+              {result.standings.map((row, idx) => {
+                const isQual =
+                  event.qualify_count > 0 && row.rank <= event.qualify_count;
+                const rowBg = isQual
+                  ? idx % 2 === 0
+                    ? "bg-[#f2f8ff]"
+                    : "bg-[#eaf3fe]"
+                  : idx % 2 === 0
+                    ? "bg-white"
+                    : "bg-slate-50/70";
+                const activePairNo =
+                  (rrFilter === 2 || (rrFilter === "all" && isRr2Active)) &&
+                  row.pair.rr2_pair_no
+                    ? row.pair.rr2_pair_no
+                    : row.pair.pair_no;
+                return (
+                  <tr key={row.pair.id} className={rowBg}>
+                    <td className="px-2.5 py-2.5 text-center font-mono font-bold tabular-nums">
+                      <span
+                        className={`inline-flex min-w-7 items-center justify-center rounded px-1.5 py-0.5 text-xs ${
+                          row.rank === 1
+                            ? "bg-amber-400 text-amber-950"
+                            : row.rank === 2
+                              ? "bg-slate-300 text-slate-900"
+                              : row.rank === 3
+                                ? "bg-orange-300 text-orange-950"
+                                : "text-slate-800"
+                        }`}
+                      >
+                        {row.rank}
+                        {row.isTied ? "=" : ""}
+                      </span>
+                    </td>
+                    <td className="px-2 py-2.5 text-center font-mono text-[11px] tabular-nums whitespace-nowrap">
+                      {row.mpRank !== null ? (
+                        <span className="inline-flex items-center gap-1">
+                          <span className="text-slate-600">MP #{row.mpRank}</span>
+                          {row.rankDiff !== null && row.rankDiff !== 0 && (
+                            <span
+                              className={`rounded px-1 py-0.5 text-[10px] font-bold ${
+                                row.rankDiff > 0
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-rose-100 text-rose-700"
+                              }`}
+                            >
+                              {row.rankDiff > 0
+                                ? `+${row.rankDiff}`
+                                : row.rankDiff}
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <span className="inline-flex min-w-7 items-center justify-center rounded border border-[#c9d7e8] bg-white px-1.5 py-0.5 font-mono text-xs font-bold text-[#16447a]">
+                        #{activePairNo}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-slate-900">
+                        {row.pair.player1} &amp; {row.pair.player2}
+                      </div>
+                      {row.mpPct !== null && (
+                        <div className="font-mono text-[10px] text-slate-500">
+                          MP Resmi: {row.mpPct.toFixed(2)}%
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-2 py-2.5 text-center font-mono text-slate-600 tabular-nums">
+                      {row.boardsPlayed}
+                    </td>
+                    {result.scoredRoundNos.map((rNo) => {
+                      const v = row.roundImp[rNo];
+                      return (
+                        <td
+                          key={rNo}
+                          className={`px-2 py-2.5 text-center font-mono tabular-nums whitespace-nowrap ${
+                            v === undefined
+                              ? "text-slate-300"
+                              : v > 0
+                                ? "font-semibold text-emerald-700"
+                                : v < 0
+                                  ? "text-rose-600"
+                                  : "text-slate-600"
+                          }`}
+                        >
+                          {v !== undefined
+                            ? formatSigned(v, impMode === "cross_imp" ? 1 : 0)
+                            : "—"}
+                        </td>
+                      );
+                    })}
+                    <td
+                      className={`px-2.5 py-2.5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                        row.impPerBoard > 0
+                          ? "text-emerald-700"
+                          : row.impPerBoard < 0
+                            ? "text-rose-600"
+                            : "text-slate-600"
+                      }`}
+                    >
+                      {formatSigned(row.impPerBoard, 2)}
+                    </td>
+                    {impMode === "cross_imp" && (
+                      <td
+                        className={`px-2.5 py-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                          row.rawCrossTotal > 0
+                            ? "text-emerald-700"
+                            : row.rawCrossTotal < 0
+                              ? "text-rose-600"
+                              : "text-slate-700"
+                        }`}
+                      >
+                        {formatSigned(row.rawCrossTotal, 0)}
+                      </td>
+                    )}
+                    <td
+                      className={`bg-[#eaf2fc]/60 px-3 py-2.5 text-right font-mono text-sm font-extrabold tabular-nums whitespace-nowrap ${
+                        row.totalImp > 0
+                          ? "text-emerald-800"
+                          : row.totalImp < 0
+                            ? "text-rose-700"
+                            : "text-[#102f54]"
+                      }`}
+                    >
+                      {formatSigned(
+                        row.totalImp,
+                        impMode === "cross_imp" ? 2 : 0
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
