@@ -8,7 +8,7 @@ import {
   type ParsedHandDeal,
 } from "@/lib/hand-record-parser";
 import { getSessionByDayNo } from "@/lib/sessions";
-import type { EventId } from "@/lib/types";
+import { isValidEventId, type EventId } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
   if (!(await isAdminAuthenticated())) {
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
         { status: 413 }
       );
     }
-    if (rawEventId !== "putra" && rawEventId !== "putri") {
+    if (!isValidEventId(rawEventId)) {
       return NextResponse.json(
         { error: "event_id tidak valid." },
         { status: 400 }

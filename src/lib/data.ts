@@ -2,21 +2,22 @@ import { isAdminAuthenticated } from "./auth";
 import { computeStandings } from "./bridge";
 import { getAdminSupabase, getPublicSupabase, toNullableNum, toNum } from "./db";
 import { getRoundNoForSessionBoard } from "./sessions";
-import type {
-  BoardDealRow,
-  BoardResultRow,
-  DDMakeables,
-  EventConfig,
-  EventDashboardData,
-  EventId,
-  ImportLogRow,
-  PairRow,
-  RoundRow,
-  RoundScoreRow,
-  RoundStatus,
-  ScoringUnit,
-  SeatKey,
-  SecondaryUnit,
+import {
+  parseEventId,
+  type BoardDealRow,
+  type BoardResultRow,
+  type DDMakeables,
+  type EventConfig,
+  type EventDashboardData,
+  type EventId,
+  type ImportLogRow,
+  type PairRow,
+  type RoundRow,
+  type RoundScoreRow,
+  type RoundStatus,
+  type ScoringUnit,
+  type SeatKey,
+  type SecondaryUnit,
 } from "./types";
 
 function mapEvent(row: Record<string, unknown>): EventConfig {
@@ -48,7 +49,7 @@ export async function getEventDashboard(
   rawEventId: string,
   options?: { scorerScope?: boolean }
 ): Promise<EventDashboardData> {
-  const eventId: EventId = rawEventId === "putri" ? "putri" : "putra";
+  const eventId: EventId = parseEventId(rawEventId);
   const adminAuthed = await isAdminAuthenticated();
   // Only the dedicated /scorer panel (when authenticated) sees live/pre-uploaded hidden boards.
   // The public "/" page ALWAYS enforces Fair-Play (even on the scorer's logged-in laptop/projector!).
@@ -115,9 +116,14 @@ export async function getEventDashboard(
     }
   }
 
+  const eventOrder: Record<string, number> = {
+    putra: 1,
+    putri: 2,
+    campuran: 3,
+  };
   const allEvents = (eventsRes.data as Record<string, unknown>[])
     .map(mapEvent)
-    .sort((a, b) => (a.id === "putra" ? -1 : b.id === "putra" ? 1 : 0));
+    .sort((a, b) => (eventOrder[a.id] ?? 9) - (eventOrder[b.id] ?? 9));
 
   const event = allEvents.find((e) => e.id === eventId) ?? allEvents[0];
   if (!event) {

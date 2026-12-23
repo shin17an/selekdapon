@@ -4,7 +4,7 @@ import { recalculateBoardAndRound } from "@/lib/board-recalc";
 import { parseCompactContractScore, roundHalfUp } from "@/lib/bridge";
 import { getAdminSupabase, toNum } from "@/lib/db";
 import { getRoundNoForSessionBoard } from "@/lib/sessions";
-import type { EventId } from "@/lib/types";
+import { isValidEventId, type EventId } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
     const nsPairId = Math.floor(toNum(body.ns_pair_id, 0));
     const ewPairId = Math.floor(toNum(body.ew_pair_id, 0));
 
-    if (eventId !== "putra" && eventId !== "putri") {
+    if (!isValidEventId(eventId)) {
       return NextResponse.json(
         { error: "Kategori event tidak valid." },
         { status: 400 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import ScorerPageClient from "@/components/ScorerPageClient";
 import { isAdminAuthenticated } from "@/lib/auth";
 import { getEventDashboard } from "@/lib/data";
+import { parseEventId } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export default async function ScorerPage({
   searchParams: Promise<{ event?: string; roundId?: string }>;
 }) {
   const sp = await searchParams;
-  const eventId = sp.event === "putri" ? "putri" : "putra";
+  const eventId = parseEventId(sp.event);
   const roundId = sp.roundId ? Number(sp.roundId) : null;
 
   const [initialData, initialIsAdmin] = await Promise.all([

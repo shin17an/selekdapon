@@ -5,7 +5,7 @@ import { isAdminAuthenticated } from "@/lib/auth";
 import { parseBridgemateBwsBuffer } from "@/lib/bws-parser";
 import { getAdminSupabase, toNum } from "@/lib/db";
 import { getSessionByDayNo } from "@/lib/sessions";
-import type { EventId } from "@/lib/types";
+import { parseEventId, type EventId } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     const file = formData.get("file");
     const rawEventId = String(formData.get("eventId") ?? "putra").trim();
-    const eventId: EventId = rawEventId === "putri" ? "putri" : "putra";
+    const eventId: EventId = parseEventId(rawEventId);
     const dayNo = Math.min(4, Math.max(1, Math.floor(toNum(formData.get("dayNo"), 1))));
     const autoComplete =
       String(formData.get("autoCompleteRounds") ?? "1").trim() !== "0";

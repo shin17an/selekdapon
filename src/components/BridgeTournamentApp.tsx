@@ -152,7 +152,7 @@ export default function BridgeTournamentApp({
                   <span>{data.event.organizer}</span>
                   <span className="hidden sm:inline">•</span>
                   <span className="text-amber-300">
-                    Surabaya, 18-20 Desember 2026
+                    {data.event.venue || "Surabaya, 18-20 Desember 2026"}
                   </span>
                 </div>
                 <h1 className="mt-0.5 text-lg font-extrabold tracking-tight sm:text-2xl">
@@ -293,6 +293,31 @@ export default function BridgeTournamentApp({
         </div>
       </header>
 
+      {/* Standby Banner when viewing Pasangan Campuran (8-10 Jan 2027) */}
+      {eventId === "campuran" && (
+        <div className="mx-auto w-full max-w-7xl px-3 pt-4 sm:px-6">
+          <div className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="font-extrabold text-amber-950">
+                Laman Cadangan — Seleksi Pasangan Campuran ({data.event.venue})
+              </div>
+              <p className="mt-0.5 text-[11px] text-amber-900/90">
+                {data.pairs.length === 0 && data.rounds.length === 0
+                  ? "Daftar pasangan & rundown jadwal menyusul. Sistem skoring (Simple MP) dan live Bridgemate (.bws) sudah siap."
+                  : "Laman persiapan event Pasangan Campuran (8–10 Januari 2027)."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSwitchEvent("putra")}
+              className="shrink-0 rounded-lg bg-[#16447a] px-3 py-1.5 text-xs font-bold text-white shadow-2xs hover:bg-[#103560]"
+            >
+              Kembali ke Hasil Putra &amp; Putri (18–20 Des 2026)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="mx-auto w-full max-w-7xl px-3 pt-4 sm:px-6 sm:pt-5">
         {activeTab === "ranking" && (
@@ -329,11 +354,24 @@ export default function BridgeTournamentApp({
       </main>
 
       <footer className="no-print mx-auto mt-10 max-w-7xl border-t border-slate-300/70 px-4 pt-4 text-center text-[11px] text-slate-500 sm:px-6">
-        {data.event.organizer} • Surabaya, 18-20 Desember 2026 • Bridgemate +
-        Jeff Smith PairsScorer 8.1.4 • Sinkronisasi terakhir:{" "}
-        <span className="font-mono">
-          {new Date(data.lastUpdated).toLocaleTimeString("id-ID")}
-        </span>
+        <div>
+          {data.event.organizer} • {data.event.venue || "Surabaya, 18-20 Desember 2026"} • Bridgemate +
+          Jeff Smith PairsScorer 8.1.4 • Sinkronisasi terakhir:{" "}
+          <span className="font-mono">
+            {new Date(data.lastUpdated).toLocaleTimeString("id-ID")}
+          </span>
+        </div>
+        {eventId !== "campuran" && (
+          <div className="mt-1.5">
+            <button
+              type="button"
+              onClick={() => handleSwitchEvent("campuran")}
+              className="text-[11px] font-semibold text-[#16447a] underline-offset-2 hover:underline"
+            >
+              Laman Cadangan: Pasangan Campuran (8–10 Januari 2027) →
+            </button>
+          </div>
+        )}
       </footer>
     </div>
   );

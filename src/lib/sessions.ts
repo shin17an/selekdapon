@@ -96,6 +96,48 @@ export const EVENT_SESSIONS: Record<EventId, BoardSessionDef[]> = {
       expectedBoards: 40,
     },
   ],
+  campuran: [
+    {
+      dayNo: 1,
+      shortLabel: "Sesi 1 (Jumat)",
+      label: "Sesi 1 — Hari 1 Jumat, 8 Jan 2027 (Jadwal Menyusul)",
+      dayName: "Jumat",
+      roundStart: 1,
+      roundEnd: 6,
+      roundOffset: 0,
+      expectedBoards: 36,
+    },
+    {
+      dayNo: 2,
+      shortLabel: "Sesi 2 (Sabtu Pagi)",
+      label: "Sesi 2 — Hari 2 Sabtu Pagi, 9 Jan 2027 (Jadwal Menyusul)",
+      dayName: "Sabtu",
+      roundStart: 7,
+      roundEnd: 9,
+      roundOffset: 6,
+      expectedBoards: 18,
+    },
+    {
+      dayNo: 3,
+      shortLabel: "Sesi 3 (Sabtu Siang)",
+      label: "Sesi 3 — Hari 2 Sabtu Siang, 9 Jan 2027 (Jadwal Menyusul)",
+      dayName: "Sabtu",
+      roundStart: 10,
+      roundEnd: 13,
+      roundOffset: 9,
+      expectedBoards: 24,
+    },
+    {
+      dayNo: 4,
+      shortLabel: "Sesi 4 (Minggu)",
+      label: "Sesi 4 — Hari 3 Minggu, 10 Jan 2027 (Jadwal Menyusul)",
+      dayName: "Minggu",
+      roundStart: 14,
+      roundEnd: 18,
+      roundOffset: 13,
+      expectedBoards: 30,
+    },
+  ],
 };
 
 export function getSessionsForEvent(eventId: EventId): BoardSessionDef[] {

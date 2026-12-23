@@ -863,7 +863,12 @@ function ScoreImportSection({
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(() => {
-                  const day2Last = event.id === "putra" ? 16 : 13;
+                  const day2Last =
+                    event.id === "putra"
+                      ? 16
+                      : event.id === "putri"
+                        ? 13
+                        : Math.max(1, Math.floor((rounds.length || 18) * 0.7));
                   return (
                     <button
                       type="button"

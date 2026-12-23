@@ -84,17 +84,23 @@ export default function ScorerPageClient({
                   {data.event.name} — Manajemen Skor
                 </h1>
                 <p className="mt-0.5 text-[11px] text-blue-100/90 sm:text-xs">
-                  {data.event.organizer} • Surabaya, 18-20 Desember 2026
+                  {data.event.organizer} •{" "}
+                  {data.event.venue || "Surabaya, 18-20 Desember 2026"}
                 </p>
               </div>
             </div>
 
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-              <div className="grid w-full grid-cols-2 gap-1 rounded-lg bg-black/25 p-1 sm:inline-flex sm:w-auto">
+              <div className="grid w-full grid-cols-3 gap-1 rounded-lg bg-black/25 p-1 sm:inline-flex sm:w-auto">
                 {(
                   [
-                    { id: "putra", label: "Pasangan Putra", sub: "22 Ronde" },
-                    { id: "putri", label: "Pasangan Putri", sub: "18 Ronde" },
+                    { id: "putra", label: "Pasangan Putra", sub: "18–20 Des 2026" },
+                    { id: "putri", label: "Pasangan Putri", sub: "18–20 Des 2026" },
+                    {
+                      id: "campuran",
+                      label: "Campuran (Cadangan)",
+                      sub: "8–10 Jan 2027",
+                    },
                   ] as const
                 ).map((ev) => {
                   const selected = eventId === ev.id;

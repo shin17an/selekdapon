@@ -1,6 +1,7 @@
 import BridgeTournamentApp from "@/components/BridgeTournamentApp";
 import { isAdminAuthenticated } from "@/lib/auth";
 import { getEventDashboard } from "@/lib/data";
+import { parseEventId } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ export default async function HomePage({
   searchParams: Promise<{ event?: string }>;
 }) {
   const sp = await searchParams;
-  const eventId = sp.event === "putri" ? "putri" : "putra";
+  const eventId = parseEventId(sp.event);
 
   const [initialData, initialIsAdmin] = await Promise.all([
     getEventDashboard(eventId),

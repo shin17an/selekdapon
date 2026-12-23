@@ -1,5 +1,5 @@
 param(
-  [ValidateSet("putra", "putri")]
+  [ValidateSet("putra", "putri", "campuran")]
   [string]$EventId = "putra",
   [string]$BwsPath = "",
   [int]$DayNo = 0,
@@ -48,11 +48,16 @@ if ($DayNo -lt 1 -or $DayNo -gt 4) {
     Write-Host "  [2] Sesi 2 - Sabtu Pagi  (RR1-8 s/d RR1-11 | Papan 1-24)"
     Write-Host "  [3] Sesi 3 - Sabtu Siang (RR2-1 s/d RR2-5  | Papan 1-30)"
     Write-Host "  [4] Sesi 4 - Minggu      (RR2-6 s/d RR2-11 | Papan 1-36)"
-  } else {
+  } elseif ($EventId -eq "putri") {
     Write-Host "  [1] Sesi 1 - Jumat       (RR1-1 s/d RR1-6  | Papan 1-48)"
     Write-Host "  [2] Sesi 2 - Sabtu Pagi  (RR1-7 s/d RR1-9  | Papan 1-24)"
     Write-Host "  [3] Sesi 3 - Sabtu Siang (RR2-1 s/d RR2-4  | Papan 1-32)"
     Write-Host "  [4] Sesi 4 - Minggu      (RR2-5 s/d RR2-9  | Papan 1-40)"
+  } else {
+    Write-Host "  [1] Sesi 1 - Jumat, 8 Jan 2027"
+    Write-Host "  [2] Sesi 2 - Sabtu Pagi, 9 Jan 2027"
+    Write-Host "  [3] Sesi 3 - Sabtu Siang, 9 Jan 2027"
+    Write-Host "  [4] Sesi 4 - Minggu, 10 Jan 2027"
   }
   Write-Host ""
   while ($DayNo -lt 1 -or $DayNo -gt 4) {

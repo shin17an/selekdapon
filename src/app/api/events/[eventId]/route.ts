@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
 import { getAdminSupabase } from "@/lib/db";
+import { isValidEventId } from "@/lib/types";
 
 const VALID_SCORING = new Set(["VP", "IMP", "MP%", "Cross-IMP"]);
 const VALID_SECONDARY = new Set(["", "VP", "IMP", "MP", "MP%"]);
@@ -15,7 +16,7 @@ export async function PATCH(
 
   try {
     const { eventId } = await context.params;
-    if (eventId !== "putra" && eventId !== "putri") {
+    if (!isValidEventId(eventId)) {
       return NextResponse.json({ error: "Event tidak valid" }, { status: 400 });
     }
     const body = (await request.json()) as {

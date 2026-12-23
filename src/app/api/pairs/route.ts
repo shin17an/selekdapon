@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/auth";
 import { getAdminSupabase, toNum } from "@/lib/db";
+import { isValidEventId } from "@/lib/types";
 
 interface PairInput {
   pair_no: number;
@@ -24,7 +25,7 @@ export async function POST(request: NextRequest) {
       pair?: PairInput;
     };
     const eventId = body.event_id;
-    if (eventId !== "putra" && eventId !== "putri") {
+    if (!isValidEventId(eventId)) {
       return NextResponse.json({ error: "event_id tidak valid" }, { status: 400 });
     }
 

@@ -1,4 +1,21 @@
-export type EventId = "putra" | "putri";
+export type EventId = "putra" | "putri" | "campuran";
+
+export const VALID_EVENT_IDS: readonly EventId[] = [
+  "putra",
+  "putri",
+  "campuran",
+] as const;
+
+export function isValidEventId(raw: unknown): raw is EventId {
+  return raw === "putra" || raw === "putri" || raw === "campuran";
+}
+
+export function parseEventId(raw: string | null | undefined): EventId {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (v === "putri") return "putri";
+  if (v === "campuran") return "campuran";
+  return "putra";
+}
 export type ScoringUnit = "VP" | "IMP" | "MP%" | "Cross-IMP";
 export type SecondaryUnit = "" | "VP" | "IMP" | "MP" | "MP%";
 export type RoundStatus = "scheduled" | "in_progress" | "completed";
