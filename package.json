@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "lucide-react": "^0.511.0",
     "mdb-reader": "^3.2.2",
     "next": "^15.3.2",

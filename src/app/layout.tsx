@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Caladea, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
@@ -42,7 +44,11 @@ export default function RootLayout({
       lang="id"
       className={`${plusJakarta.variable} ${caladea.variable}`}
     >
-      <body className="min-h-screen font-sans antialiased">{children}</body>
+      <body className="min-h-screen font-sans antialiased">
+        {children}
+        <Analytics />
+        <SpeedInsights />
+      </body>
     </html>
   );
 }
